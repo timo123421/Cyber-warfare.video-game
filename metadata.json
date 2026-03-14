@@ -1,0 +1,9 @@
+{
+  "name": "Copy of CyberTwin Simulation Platform",
+  "description": "Enterprise-grade 3D cyber warfare and digital twin simulation platform. Features real-time network visualization, AI-driven Red/Blue team simulation, and automated defense orchestration.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone",
+    "geolocation"
+  ]
+}

@@ -1,0 +1,168 @@
+import asyncio
+from datetime import datetime
+from typing import List, Dict, Any
+import redis.asyncio as redis
+import json
+import os
+from .schemas import TelemetryData, SimulationEvent, WhiteTeamState, GRCImpact, RedTeamState, SOCState, AnimationTrigger
+from .agents import agents_orchestrator
+
+class SimulationEngine:
+    def __init__(self):
+        self.tick_id = 0
+        self.is_running = False
+        self.current_tier = 1
+        self.conflict_level = "Peace"
+        self.tiber_eu_phase = "Prep"
+        self.redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+        self.redis = None
+        self.cti_stream: List[Dict[str, Any]] = []
+        self.history: List[TelemetryData] = []
+
+    async def initialize(self):
+        self.redis = await redis.from_url(self.redis_url)
+        # Start background listener for CTI updates
+        asyncio.create_task(self.listen_for_cti())
+
+    async def listen_for_cti(self):
+        """Knowledge Bridge: Listen for CTI updates from workers"""
+        pubsub = self.redis.pubsub()
+        await pubsub.subscribe("cti_inbound")
+        async for message in pubsub.listen():
+            if message["type"] == "message":
+                try:
+                    cti_data = json.loads(message["data"])
+                    await self.inject_cti(cti_data)
+                except Exception as e:
+                    print(f"Error processing CTI message: {e}")
+
+    async def set_scenario(self, tier: int):
+        self.current_tier = tier
+        if tier == 3:
+            self.conflict_level = "Gray Zone"
+        else:
+            self.conflict_level = "Peace"
+
+    async def inject_cti(self, cti_data: Dict[str, Any]):
+        self.cti_stream.append(cti_data)
+        await self.broadcast_event("CTI_UPDATE", cti_data)
+
+    async def run_tick(self, external_telemetry: Optional[Dict[str, Any]] = None):
+        """Core Simulation Loop (Section 3) - Now supports external telemetry from frontend"""
+        self.tick_id += 1
+        timestamp = datetime.utcnow()
+        
+        if external_telemetry:
+            # Use telemetry provided by frontend (which used the user's API key)
+            # We trust the frontend in this simulation context for agent results
+            try:
+                # Ensure tick_id and timestamp are consistent
+                external_telemetry['tick_id'] = self.tick_id
+                external_telemetry['timestamp'] = timestamp.isoformat()
+                
+                # Broadcast the received telemetry
+                if self.redis:
+                    await self.redis.publish("telemetry", json.dumps(external_telemetry))
+                
+                # Update history
+                # Note: In a real app we'd validate the schema here
+                return
+            except Exception as e:
+                print(f"Error processing external telemetry: {e}")
+
+        # Fallback or default behavior if no external telemetry is provided
+        # (e.g., if we still want a heartbeat or basic state update)
+        # But we MUST NOT call LLMs here anymore.
+
+        # Map agent outputs to Telemetry Schema
+        events = [
+            SimulationEvent(
+                type="ATTACK",
+                framework=red_action.framework,
+                technique=red_action.technique_id,
+                vector_type="Network", # Simplified for now
+                success=red_action.success_probability > 0.5,
+                cti_payload={
+                    "synthesized_exploit": red_action.exploit_data.synthesized_exploit_code if red_action.exploit_data else ""
+                },
+                white_team_state=WhiteTeamState(
+                    tiber_eu_phase=self.tiber_eu_phase,
+                    conflict_level=self.conflict_level,
+                    grc_impact=GRCImpact(violated_frameworks=[], simulated_fines_usd=0.0)
+                ),
+                red_team_state=RedTeamState(stealth_level="High", active_c2_nodes=1),
+                soc_state=SOCState(ticket_status="Alert", phase="Detection"),
+                animation_trigger=AnimationTrigger(style="pulse_red", speed="fast")
+            ),
+            SimulationEvent(
+                type="DEFENSE",
+                framework=blue_action.framework,
+                technique=blue_action.technique_id,
+                vector_type="Network",
+                success=blue_action.success_probability > 0.5,
+                cti_payload={
+                    "synthesized_detection": purple_synthesis.detection_data.sigma_rule if purple_synthesis.detection_data else ""
+                },
+                white_team_state=WhiteTeamState(
+                    tiber_eu_phase=self.tiber_eu_phase,
+                    conflict_level=self.conflict_level,
+                    grc_impact=GRCImpact(violated_frameworks=[], simulated_fines_usd=0.0)
+                ),
+                red_team_state=RedTeamState(stealth_level="High", active_c2_nodes=1),
+                soc_state=SOCState(ticket_status="Mitigated", phase="Response"),
+                animation_trigger=AnimationTrigger(style="shield_blue", speed="normal")
+            )
+        ]
+
+        telemetry = TelemetryData(
+            tick_id=self.tick_id,
+            timestamp=timestamp,
+            kill_chain_stage=red_action.action_description[:50], # Dynamic stage
+            events=events
+        )
+
+        self.history.append(telemetry)
+        await self.broadcast_telemetry(telemetry)
+
+    async def broadcast_telemetry(self, telemetry: TelemetryData):
+        if self.redis:
+            await self.redis.publish("telemetry", telemetry.model_dump_json())
+
+    async def broadcast_event(self, event_type: str, data: Dict[str, Any]):
+        if self.redis:
+            message = {"type": event_type, "data": data}
+            await self.redis.publish("events", json.dumps(message))
+
+    def generate_report(self) -> Dict[str, Any]:
+        """Phase 7: GRC Post-Mortem Report Generation"""
+        total_events = sum(len(t.events) for t in self.history)
+        successful_attacks = sum(1 for t in self.history for e in t.events if e.type == "ATTACK" and e.success)
+        mitigated_threats = sum(1 for t in self.history for e in t.events if e.type == "DEFENSE" and e.success)
+        
+        return {
+            "simulation_id": f"SIM-{datetime.utcnow().strftime('%Y%m%d-%H%M')}",
+            "summary": {
+                "total_ticks": len(self.history),
+                "total_events": total_events,
+                "successful_attacks": successful_attacks,
+                "mitigated_threats": mitigated_threats,
+                "final_conflict_level": self.conflict_level
+            },
+            "tactical_timeline": [
+                {
+                    "tick": t.tick_id,
+                    "stage": t.kill_chain_stage,
+                    "events": [
+                        {"type": e.type, "technique": e.technique, "success": e.success}
+                        for e in t.events
+                    ]
+                } for t in self.history[-10:] # Last 10 ticks
+            ],
+            "grc_compliance": {
+                "tiber_eu_status": "Compliant" if self.tiber_eu_phase == "Closure" else "In Progress",
+                "dora_resilience_score": 0.85 if mitigated_threats > successful_attacks else 0.45,
+                "nist_csf_alignment": ["Identify", "Protect", "Detect", "Respond"]
+            }
+        }
+
+engine = SimulationEngine()
