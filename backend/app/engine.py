@@ -1,6 +1,6 @@
 import asyncio
 from datetime import datetime
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 import redis.asyncio as redis
 import json
 import os
@@ -123,6 +123,131 @@ class SimulationEngine:
 
         self.history.append(telemetry)
         await self.broadcast_telemetry(telemetry)
+
+    async def run_tick_multiplayer(
+        self,
+        match_id: int,
+        prompt_contexts: Dict[str, str],
+        redis_channel: str,
+    ) -> Dict[str, bool]:
+        """
+        Multiplayer tick: calls AI agents with player prompt context injected,
+        publishes telemetry to a match-scoped Redis channel, and returns a
+        tick_outcomes dict for scoring.
+        """
+        self.tick_id += 1
+        timestamp = datetime.utcnow()
+
+        # Build a brief network state summary from recent history
+        recent = self.history[-3:] if self.history else []
+        network_state = (
+            f"Tick {self.tick_id}. Conflict: {self.conflict_level}. "
+            f"Recent ticks: {len(recent)}."
+        )
+
+        # --- Inject player prompts into agent context ---
+        # Red: player directives go into the existing {cti} slot
+        red_cti = prompt_contexts.get("red") or None
+
+        red_action = await agents_orchestrator.get_red_team_action(
+            scenario_tier=self.current_tier,
+            network_state=network_state,
+            cti_context=red_cti,
+        )
+
+        # Purple: synthesise detection rules, influenced by purple player directives
+        purple_context_suffix = ""
+        if prompt_contexts.get("purple"):
+            purple_context_suffix = f" | Purple player directives: {prompt_contexts['purple']}"
+
+        purple_synthesis = await agents_orchestrator.get_purple_team_synthesis(
+            red_action=red_action.action_description + purple_context_suffix,
+        )
+
+        # Blue: respond to the attack, influenced by blue player directives
+        blue_context_suffix = ""
+        if prompt_contexts.get("blue"):
+            blue_context_suffix = f" | Blue player directives: {prompt_contexts['blue']}"
+
+        blue_action = await agents_orchestrator.get_blue_team_action(
+            red_action=red_action.action_description + blue_context_suffix,
+            detection_context=purple_synthesis.detection_data,
+        )
+
+        # --- Determine scoreable outcomes ---
+        red_succeeded = red_action.success_probability > 0.5
+        blue_blocked = blue_action.success_probability > 0.5 and not red_succeeded
+
+        tick_outcomes: Dict[str, bool] = {
+            "red_attack_succeeded":   red_succeeded,
+            "node_was_compromised":   red_succeeded and red_action.success_probability > 0.75,
+            "kill_chain_advanced":    red_succeeded,
+            "attack_was_blocked":     blue_blocked,
+            "node_recovered":         blue_blocked and blue_action.success_probability > 0.7,
+            "detection_fired":        blue_action.success_probability > 0.4,
+            "sigma_rule_generated":   purple_synthesis.detection_data is not None,
+            "detection_gap_found":    purple_synthesis.success_probability > 0.6,
+            "purple_rule_caught_red": (
+                purple_synthesis.detection_data is not None and red_succeeded
+            ),
+        }
+
+        # --- Build telemetry payload ---
+        events = [
+            SimulationEvent(
+                type="ATTACK",
+                framework=red_action.framework,
+                technique=red_action.technique_id,
+                vector_type="Network",
+                success=red_succeeded,
+                cti_payload={
+                    "exploit": red_action.exploit_data.synthesized_exploit_code
+                    if red_action.exploit_data else ""
+                },
+                white_team_state=WhiteTeamState(
+                    tiber_eu_phase=self.tiber_eu_phase,
+                    conflict_level=self.conflict_level,
+                    grc_impact=GRCImpact(violated_frameworks=[], simulated_fines_usd=0.0),
+                ),
+                red_team_state=RedTeamState(stealth_level="High", active_c2_nodes=1),
+                soc_state=SOCState(ticket_status="Alert", phase="Detection"),
+                animation_trigger=AnimationTrigger(style="pulse_red", speed="fast"),
+            ),
+            SimulationEvent(
+                type="DEFENSE",
+                framework=blue_action.framework,
+                technique=blue_action.technique_id,
+                vector_type="Network",
+                success=blue_action.success_probability > 0.5,
+                cti_payload={
+                    "sigma": purple_synthesis.detection_data.sigma_rule
+                    if purple_synthesis.detection_data else ""
+                },
+                white_team_state=WhiteTeamState(
+                    tiber_eu_phase=self.tiber_eu_phase,
+                    conflict_level=self.conflict_level,
+                    grc_impact=GRCImpact(violated_frameworks=[], simulated_fines_usd=0.0),
+                ),
+                red_team_state=RedTeamState(stealth_level="High", active_c2_nodes=1),
+                soc_state=SOCState(ticket_status="Mitigated", phase="Response"),
+                animation_trigger=AnimationTrigger(style="shield_blue", speed="normal"),
+            ),
+        ]
+
+        telemetry = TelemetryData(
+            tick_id=self.tick_id,
+            timestamp=timestamp,
+            kill_chain_stage=red_action.action_description[:50],
+            events=events,
+        )
+
+        # Publish to match-scoped Redis channel (not global "telemetry")
+        if self.redis:
+            payload = telemetry.model_dump_json()
+            await self.redis.publish(redis_channel, payload)
+
+        self.history.append(telemetry)
+        return tick_outcomes
 
     async def broadcast_telemetry(self, telemetry: TelemetryData):
         if self.redis:

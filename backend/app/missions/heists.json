@@ -1,0 +1,86 @@
+{
+  "heists": [
+    {
+      "id": "nsa_datacenter",
+      "name": "NSA Datacenter Raid",
+      "description": "A 3-stage deep infiltration of a classified government facility. Ideal team: 4 operatives.",
+      "ideal_players": 4,
+      "stages": [
+        {
+          "id": "outer_perimeter",
+          "name": "Outer Perimeter",
+          "objectives": {
+            "scrapper": "Destroy the external power conduit to cut the fence grid",
+            "ghost": "Loop the CCTV feed covering sector 7",
+            "overwatch": "Jam the guard radio frequency"
+          },
+          "failure_conditions": {
+            "ghost": "If Ghost is detected, alert level jumps +30 and perimeter lockdown triggers"
+          }
+        },
+        {
+          "id": "server_room",
+          "name": "Server Room",
+          "objectives": {
+            "scrapper": "Smash the biometric lock housing on the server rack",
+            "ghost": "Silently bypass the intrusion detection system",
+            "overwatch": "Share coolant override codes with the team"
+          },
+          "failure_conditions": {
+            "ghost": "If Ghost is detected, all IDS sensors reset and alert jumps +30"
+          }
+        },
+        {
+          "id": "core_vault",
+          "name": "Core Vault Extraction",
+          "objectives": {
+            "scrapper": "DDoS burst the vault's network handshake",
+            "ghost": "Wipe exfiltration logs from the audit system",
+            "overwatch": "Boost Scrapper's breach probability by sharing vault architecture"
+          },
+          "failure_conditions": {
+            "ghost": "If Ghost triggers any alarm, vault enters emergency lockdown"
+          }
+        }
+      ],
+      "rewards": {
+        "currency": 2000,
+        "infamy": 150
+      }
+    },
+    {
+      "id": "omnicorp_mainframe",
+      "name": "OmniCorp Mainframe Heist",
+      "description": "A surgical 2-stage breach of a private AI mainframe. Ideal team: 2 operatives.",
+      "ideal_players": 2,
+      "stages": [
+        {
+          "id": "ai_firewall",
+          "name": "Breach AI Firewall",
+          "objectives": {
+            "scrapper": "Brute-force the packet-filter ACL with a rotating cipher attack",
+            "ghost": "Silently bypass the AI behavioral analysis layer"
+          },
+          "failure_conditions": {
+            "ghost": "AI pattern match triggered — all subsequent actions penalized +15% noise"
+          }
+        },
+        {
+          "id": "data_extraction",
+          "name": "Extract Proprietary Data",
+          "objectives": {
+            "scrapper": "Firewall-smash the egress DLP system",
+            "ghost": "Loop the anomaly detection log during exfiltration window"
+          },
+          "failure_conditions": {
+            "ghost": "If caught during extraction, exfiltration fails completely"
+          }
+        }
+      ],
+      "rewards": {
+        "currency": 1000,
+        "infamy": 80
+      }
+    }
+  ]
+}

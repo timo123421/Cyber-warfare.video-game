@@ -1,7 +1,9 @@
-import { Component, inject } from '@angular/core';
+import { Component, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { Router } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
+import { HttpClient } from '@angular/common/http';
+import { firstValueFrom } from 'rxjs';
 
 @Component({
   selector: 'app-login',
@@ -19,10 +21,13 @@ import { MatIconModule } from '@angular/material/icon';
         </div>
 
         <div class="space-y-4">
-          <button (click)="login()" class="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl transition-all shadow-lg shadow-indigo-600/20 flex items-center justify-center gap-2">
-            <mat-icon>login</mat-icon>
-            Enter Simulation Environment
+          <button (click)="login()" [disabled]="loading()" class="w-full py-3 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold rounded-xl transition-all shadow-lg shadow-indigo-600/20 flex items-center justify-center gap-2">
+            <mat-icon>{{ loading() ? 'hourglass_empty' : 'login' }}</mat-icon>
+            {{ loading() ? 'Connecting…' : 'Enter Simulation Environment' }}
           </button>
+          @if (error()) {
+            <p class="text-red-400 text-xs text-center">{{ error() }}</p>
+          }
           <p class="text-center text-[10px] text-zinc-600 uppercase tracking-tighter">
             Authorized Personnel Only • TIBER-EU Compliant Session
           </p>
@@ -36,10 +41,24 @@ import { MatIconModule } from '@angular/material/icon';
 })
 export class LoginComponent {
   private router = inject(Router);
+  private http = inject(HttpClient);
 
-  login() {
-    // Mock login for now to satisfy the service
-    localStorage.setItem('cybertwin_token', 'mock_token');
-    this.router.navigate(['/dashboard']);
+  loading = signal(false);
+  error = signal('');
+
+  async login() {
+    this.loading.set(true);
+    this.error.set('');
+    try {
+      const res = await firstValueFrom(
+        this.http.post<{ access_token: string; token_type: string }>('/api/auth/guest', {})
+      );
+      localStorage.setItem('cybertwin_token', res.access_token);
+      this.router.navigate(['/lobby']);
+    } catch {
+      this.error.set('Could not connect to server. Is the backend running?');
+    } finally {
+      this.loading.set(false);
+    }
   }
 }

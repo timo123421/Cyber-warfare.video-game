@@ -132,6 +132,7 @@ export class SimulationService {
   private isBrowser = isPlatformBrowser(this.platformId);
   private socket$: WebSocketSubject<TelemetryPayload> | null = null;
 
+  currentMatchId = signal<number | null>(null);
   currentScenario = signal<ScenarioType>('corporate');
   conflictLevel = signal<string>('Peace');
   tiberPhase = signal<string>('Preparation');
@@ -215,9 +216,9 @@ export class SimulationService {
   private connectWebSocket() {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsUrl = `${protocol}//${window.location.host}/ws/telemetry`;
-    
+
     this.socket$ = webSocket(wsUrl);
-    
+
     this.socket$.subscribe({
       next: (payload: TelemetryPayload) => this.handleTelemetry(payload),
       error: (err: any) => {
@@ -225,6 +226,25 @@ export class SimulationService {
         setTimeout(() => this.connectWebSocket(), 5000); // Reconnect after 5s
       },
       complete: () => console.log('WebSocket connection closed')
+    });
+  }
+
+  connectToMatchWebSocket(matchId: number): void {
+    if (this.socket$) {
+      this.socket$.complete();
+      this.socket$ = null;
+    }
+    this.currentMatchId.set(matchId);
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = `${protocol}//${window.location.host}/ws/match/${matchId}`;
+    this.socket$ = webSocket<any>(wsUrl);
+    this.socket$.subscribe({
+      next: (payload: any) => {
+        if (payload.tick_id) {
+          this.handleTelemetry(payload as TelemetryPayload);
+        }
+      },
+      error: () => setTimeout(() => this.connectToMatchWebSocket(matchId), 5000),
     });
   }
 

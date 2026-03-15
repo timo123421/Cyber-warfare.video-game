@@ -20,3 +20,7 @@ def get_db():
         yield db
     finally:
         db.close()
+
+def create_tables():
+    import app.models  # noqa: F401 — ensures all models are registered before create_all
+    Base.metadata.create_all(bind=engine)
