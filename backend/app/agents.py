@@ -1,8 +1,8 @@
 from typing import List, Dict, Any, Optional
 from pydantic import BaseModel, Field
 from langchain_google_genai import ChatGoogleGenerativeAI
-from langchain.prompts import ChatPromptTemplate
-from langchain.output_parsers import PydanticOutputParser
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.output_parsers import PydanticOutputParser
 import os
 
 # --- AGENT OUTPUT SCHEMAS (Section 4) ---
@@ -33,16 +33,26 @@ class AgentAction(BaseModel):
 
 class CyberTwinAgents:
     def __init__(self):
-        self.api_key = os.getenv("GEMINI_API_KEY")
-        self.llm = ChatGoogleGenerativeAI(
-            model="gemini-3.1-pro-preview",
-            google_api_key=self.api_key,
-            temperature=0.2
-        )
+        self.api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
         self.parser = PydanticOutputParser(pydantic_object=AgentAction)
+        if self.api_key:
+            try:
+                self.llm = ChatGoogleGenerativeAI(
+                    model="gemini-1.5-pro",
+                    google_api_key=self.api_key,
+                    temperature=0.2
+                )
+            except Exception as e:
+                print(f"[Agents] LLM init failed: {e} — running in mock mode")
+                self.llm = None
+        else:
+            print("[Agents] No GEMINI_API_KEY set — running in mock mode (no AI calls)")
+            self.llm = None
 
     async def get_red_team_action(self, scenario_tier: int, network_state: str, cti_context: Optional[str] = None) -> AgentAction:
         """Section 4.1: Red Team Nation-State Offense"""
+        if not self.llm:
+            raise RuntimeError("LLM not available")
         prompt = ChatPromptTemplate.from_template(
             "You are a Tier-1 Nation-State APT (Red Team). "
             "Scenario Tier: {tier}. Network State: {state}. CTI Context: {cti}. "
@@ -61,6 +71,8 @@ class CyberTwinAgents:
 
     async def get_blue_team_action(self, red_action: str, detection_context: Optional[DetectionSynthesis] = None) -> AgentAction:
         """Section 4.2: Blue Team OAADF & SOC Response"""
+        if not self.llm:
+            raise RuntimeError("LLM not available")
         prompt = ChatPromptTemplate.from_template(
             "You are a Blue Team SOC Lead implementing OAADF. "
             "Red Team Action: {red_action}. Detection Context: {detection}. "
@@ -77,6 +89,8 @@ class CyberTwinAgents:
 
     async def get_purple_team_synthesis(self, red_action: str) -> AgentAction:
         """Section 4.3: Purple Team Detection Engineering"""
+        if not self.llm:
+            raise RuntimeError("LLM not available")
         prompt = ChatPromptTemplate.from_template(
             "You are a Purple Team Detection Engineer. "
             "Analyze the Red Team Action: {red_action}. "
@@ -92,6 +106,8 @@ class CyberTwinAgents:
 
     async def get_white_team_arbitration(self, red_success: bool, blue_detection: bool, tier: int) -> AgentAction:
         """Section 4.4: White Team Geopolitical Arbitration"""
+        if not self.llm:
+            raise RuntimeError("LLM not available")
         prompt = ChatPromptTemplate.from_template(
             "You are the White Team Geopolitical Game Master. "
             "Red Success: {red_success}. Blue Detection: {blue_detection}. Tier: {tier}. "

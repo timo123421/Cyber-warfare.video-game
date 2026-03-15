@@ -3,6 +3,7 @@ import { isPlatformBrowser } from '@angular/common';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { SimulationService, NetworkNode, NetworkLink } from './simulation.service';
+import { CosmeticsService } from './cosmetics.service';
 
 @Component({
   selector: 'app-three-canvas',
@@ -15,6 +16,7 @@ import { SimulationService, NetworkNode, NetworkLink } from './simulation.servic
 export class ThreeCanvasComponent implements AfterViewInit, OnDestroy {
   @ViewChild('canvasContainer') containerRef!: ElementRef<HTMLDivElement>;
   private simulationService = inject(SimulationService);
+  private cosmeticsService = inject(CosmeticsService);
   private platformId = inject(PLATFORM_ID);
   private isBrowser = isPlatformBrowser(this.platformId);
 
@@ -37,14 +39,21 @@ export class ThreeCanvasComponent implements AfterViewInit, OnDestroy {
       const links = this.simulationService.links();
       this.updateLinks(links);
     });
+
+    effect(() => {
+      const bg = this.cosmeticsService.uiTheme() === 'light' ? 0xf8fafc : 0x050505;
+      if (this.scene) (this.scene.background as THREE.Color).set(bg);
+    });
   }
 
   ngAfterViewInit() {
     if (!this.isBrowser) return;
     this.initThree();
+    // Sync state now that scene exists
+    this.updateNodes(this.simulationService.nodes());
+    this.updateLinks(this.simulationService.links());
     this.animate();
-    
-    // Handle resize
+
     if (typeof ResizeObserver !== 'undefined') {
       const resizeObserver = new ResizeObserver(() => this.onResize());
       resizeObserver.observe(this.containerRef.nativeElement);
@@ -59,8 +68,9 @@ export class ThreeCanvasComponent implements AfterViewInit, OnDestroy {
   private initThree() {
     const container = this.containerRef.nativeElement;
     
+    const sceneBg = this.cosmeticsService.uiTheme() === 'light' ? 0xf8fafc : 0x050505;
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x050505);
+    this.scene.background = new THREE.Color(sceneBg);
     
     this.camera = new THREE.PerspectiveCamera(75, container.clientWidth / container.clientHeight, 0.1, 1000);
     this.camera.position.set(50, 50, 50);
@@ -84,7 +94,7 @@ export class ThreeCanvasComponent implements AfterViewInit, OnDestroy {
     this.scene.add(pointLight);
 
     // Grid helper
-    const grid = new THREE.GridHelper(200, 20, 0x444444, 0x222222);
+    const grid = new THREE.GridHelper(200, 20, 0x334155, 0x1e293b);
     this.scene.add(grid);
   }
 

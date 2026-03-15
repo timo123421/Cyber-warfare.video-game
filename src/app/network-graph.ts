@@ -1,6 +1,7 @@
 import { Component, ElementRef, ViewChild, AfterViewInit, inject, effect, OnDestroy, PLATFORM_ID } from '@angular/core';
 import { CommonModule, isPlatformBrowser } from '@angular/common';
 import { SimulationService, NetworkNode, NetworkFlow } from './simulation.service';
+import { CosmeticsService } from './cosmetics.service';
 import * as d3 from 'd3';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -26,12 +27,12 @@ interface GraphLink extends d3.SimulationLinkDatum<GraphNode> {
   standalone: true,
   imports: [CommonModule],
   template: `
-    <div class="relative w-full h-full bg-white border border-gray-200 rounded-lg overflow-hidden">
+    <div class="relative w-full h-full bg-zinc-950 border border-zinc-800 rounded-lg overflow-hidden">
       <div class="absolute top-2 left-2 z-10 flex gap-2">
-        <span class="px-2 py-0.5 text-[10px] font-mono uppercase tracking-wider bg-white/80 border border-gray-300 text-gray-600">Tactical Infrastructure Map</span>
-        <button 
-          (click)="toggleView()" 
-          class="px-2 py-0.5 text-[10px] font-mono uppercase tracking-wider bg-blue-50 border border-blue-200 text-blue-600 hover:bg-blue-100 transition-colors"
+        <span class="px-2 py-0.5 text-[10px] font-mono uppercase tracking-wider bg-zinc-900/80 border border-zinc-700 text-zinc-400">Tactical Infrastructure Map</span>
+        <button
+          (click)="toggleView()"
+          class="px-2 py-0.5 text-[10px] font-mono uppercase tracking-wider bg-cyan-950 border border-cyan-800 text-cyan-400 hover:bg-cyan-900 transition-colors"
         >
           Switch to {{ viewMode() === '2d' ? '3D Building View' : '2D Topology' }}
         </button>
@@ -55,6 +56,7 @@ export class NetworkGraphComponent implements AfterViewInit, OnDestroy {
   @ViewChild('threeContainer') threeContainer!: ElementRef<HTMLDivElement>;
   
   private simService = inject(SimulationService);
+  private cosmeticsService = inject(CosmeticsService);
   private platformId = inject(PLATFORM_ID);
   viewMode = this.simService.viewMode;
   
@@ -100,6 +102,7 @@ export class NetworkGraphComponent implements AfterViewInit, OnDestroy {
           setTimeout(() => this.initThree(), 0);
         } else {
           this.cleanupThree();
+          setTimeout(() => this.updateGraph(), 0);
         }
       }
     });
@@ -113,6 +116,17 @@ export class NetworkGraphComponent implements AfterViewInit, OnDestroy {
     effect(() => {
       if (isPlatformBrowser(this.platformId)) {
         this.update2DHighlight();
+      }
+    });
+
+    effect(() => {
+      const isLight = this.cosmeticsService.uiTheme() === 'light';
+      const bg = isLight ? 0xf8fafc : 0x09090b;
+      if (this.scene) {
+        (this.scene.background as THREE.Color).set(bg);
+      }
+      if (this.svg) {
+        this.svg.style('background', isLight ? '#f8fafc' : '#09090b');
       }
     });
   }
@@ -189,50 +203,57 @@ export class NetworkGraphComponent implements AfterViewInit, OnDestroy {
     const width = this.threeContainer.nativeElement.clientWidth;
     const height = this.threeContainer.nativeElement.clientHeight;
 
+    if (!width || !height) {
+      setTimeout(() => this.initThree(), 100);
+      return;
+    }
+
+    const sceneBg = this.cosmeticsService.uiTheme() === 'light' ? 0xf8fafc : 0x09090b;
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0xffffff);
-    this.scene.fog = new THREE.FogExp2(0xffffff, 0.015);
+    this.scene.background = new THREE.Color(sceneBg);
+    this.camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 2000);
+    this.camera.position.set(10, 50, 80);
 
-    this.camera = new THREE.PerspectiveCamera(75, width / height, 0.1, 1000);
-    this.camera.position.set(20, 25, 30);
-
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setSize(width, height);
     this.renderer.setPixelRatio(window.devicePixelRatio);
-    this.renderer.toneMapping = THREE.ReinhardToneMapping;
     this.threeContainer.nativeElement.appendChild(this.renderer.domElement);
 
-    // Post-processing
-    const renderScene = new RenderPass(this.scene, this.camera);
-    const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 1.5, 0.4, 0.85);
-    bloomPass.threshold = 0.8;
-    bloomPass.strength = 0.5;
-    bloomPass.radius = 0.2;
-
-    this.composer = new EffectComposer(this.renderer);
-    this.composer.addPass(renderScene);
-    this.composer.addPass(bloomPass);
+    // Resize when container changes
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(() => {
+        if (!this.renderer) return;
+        const w = this.threeContainer.nativeElement.clientWidth;
+        const h = this.threeContainer.nativeElement.clientHeight;
+        if (w && h) {
+          this.camera.aspect = w / h;
+          this.camera.updateProjectionMatrix();
+          this.renderer.setSize(w, h);
+        }
+      }).observe(this.threeContainer.nativeElement);
+    }
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.target.set(10, 0, 0);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.05;
-    this.controls.maxPolarAngle = Math.PI / 2 - 0.05; // Don't go below ground
+    this.controls.update();
 
     // Lights
-    const ambientLight = new THREE.AmbientLight(0xffffff, 1.2);
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.8);
     this.scene.add(ambientLight);
 
-    const pointLight = new THREE.PointLight(0xffffff, 1.5, 100);
-    pointLight.position.set(10, 20, 10);
-    this.scene.add(pointLight);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.2);
+    dirLight.position.set(30, 60, 40);
+    this.scene.add(dirLight);
 
-    const pointLight2 = new THREE.PointLight(0xffffff, 1.0, 100);
-    pointLight2.position.set(-10, 15, -10);
-    this.scene.add(pointLight2);
+    const dirLight2 = new THREE.DirectionalLight(0x8888ff, 0.4);
+    dirLight2.position.set(-30, 20, -20);
+    this.scene.add(dirLight2);
 
     // Grid
-    const gridHelper = new THREE.GridHelper(200, 100, 0xcccccc, 0xeeeeee);
-    (gridHelper.material as THREE.Material).opacity = 0.5;
+    const gridHelper = new THREE.GridHelper(200, 50, 0x334155, 0x1e293b);
+    (gridHelper.material as THREE.Material).opacity = 0.7;
     (gridHelper.material as THREE.Material).transparent = true;
     this.scene.add(gridHelper);
 
@@ -283,11 +304,7 @@ export class NetworkGraphComponent implements AfterViewInit, OnDestroy {
   private renderThree() {
     this.frameId = requestAnimationFrame(() => this.renderThree());
     this.controls.update();
-    if (this.composer) {
-      this.composer.render();
-    } else {
-      this.renderer.render(this.scene, this.camera);
-    }
+    this.renderer.render(this.scene, this.camera);
   }
 
   private updateThreeNodes() {
@@ -391,27 +408,24 @@ export class NetworkGraphComponent implements AfterViewInit, OnDestroy {
     nodesByType.forEach((typeNodes: NetworkNode[], type: string) => {
         let geo: THREE.BufferGeometry;
         if (type === 'server' || type === 'domain-controller') {
-            geo = new THREE.BoxGeometry(0.8, 2.0, 1.0); // Rack shape
+            geo = new THREE.BoxGeometry(3, 6, 3);
         } else if (type === 'database') {
-            geo = new THREE.CylinderGeometry(0.6, 0.6, 1.5, 16); // Disk shape
+            geo = new THREE.CylinderGeometry(2, 2, 5, 16);
         } else if (type === 'plc' || type === 'scada') {
-            geo = new THREE.BoxGeometry(0.5, 0.8, 0.5); // Small box
+            geo = new THREE.BoxGeometry(2, 3, 2);
         } else if (type === 'firewall') {
-            geo = new THREE.BoxGeometry(1.5, 1.2, 0.4); // Wall shape
+            geo = new THREE.BoxGeometry(5, 4, 1.5);
         } else if (type === 'router' || type === 'switch') {
-            geo = new THREE.BoxGeometry(1.2, 0.2, 0.8); // Flat box
+            geo = new THREE.BoxGeometry(4, 1, 3);
         } else if (type === 'attacker') {
-            geo = new THREE.SphereGeometry(0.5, 16, 16); // Sphere
+            geo = new THREE.SphereGeometry(2.5, 16, 16);
         } else {
-            geo = new THREE.BoxGeometry(0.6, 0.5, 0.4); // Workstation / default
+            geo = new THREE.BoxGeometry(2.5, 2, 1.5);
         }
 
-        const mat = new THREE.MeshStandardMaterial({ 
+        const mat = new THREE.MeshPhongMaterial({
             color: 0xffffff,
-            emissive: 0x000000,
-            emissiveIntensity: 0.2,
-            roughness: 0.4,
-            metalness: 0.3
+            shininess: 60,
         });
         const instancedMesh = new THREE.InstancedMesh(geo, mat, typeNodes.length);
         instancedMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);

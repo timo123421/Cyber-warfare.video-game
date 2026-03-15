@@ -1,0 +1,7 @@
+{
+  "1": {"name": "Dingy Basement", "unlocks": ["basic_terminal"], "cost": 0},
+  "2": {"name": "Rented Office", "unlocks": ["multi_monitor", "basic_agent"], "cost": 500},
+  "3": {"name": "Underground Bunker", "unlocks": ["satellite_uplink", "team_slot_2"], "cost": 2000},
+  "4": {"name": "Deep Web HQ", "unlocks": ["quantum_decryptor", "ai_assistant"], "cost": 8000},
+  "5": {"name": "Subterranean Command Center", "unlocks": ["all_missions_visible", "architect_dossier"], "cost": 25000}
+}
