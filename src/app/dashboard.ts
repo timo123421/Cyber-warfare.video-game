@@ -105,12 +105,15 @@ import { ReportModalComponent } from './report-modal';
   `]
 })
 export class DashboardComponent {
-  constructor() {
-    console.log('DashboardComponent initialized');
-  }
   simService = inject(SimulationService);
   private platformId = inject(PLATFORM_ID);
   private isBrowser = isPlatformBrowser(this.platformId);
+
+  constructor() {
+    if (isPlatformBrowser(this.platformId) && this.simService.nodes().length === 0) {
+      this.simService.generateScenario(this.simService.currentScenario());
+    }
+  }
   
   onScenarioChange(type: ScenarioType) {
     this.simService.generateScenario(type);

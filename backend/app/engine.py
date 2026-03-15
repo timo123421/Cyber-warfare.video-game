@@ -5,7 +5,7 @@ import redis.asyncio as redis
 import json
 import os
 from .schemas import TelemetryData, SimulationEvent, WhiteTeamState, GRCImpact, RedTeamState, SOCState, AnimationTrigger
-from .agents import agents_orchestrator
+from .agents import agents_orchestrator, AgentAction
 
 class SimulationEngine:
     def __init__(self):
@@ -124,6 +124,49 @@ class SimulationEngine:
         self.history.append(telemetry)
         await self.broadcast_telemetry(telemetry)
 
+    @staticmethod
+    def _mock_agent_action(persona: str, seed: int = 0) -> AgentAction:
+        """Return a deterministic-ish mock AgentAction when the LLM is unavailable."""
+        import random as _r
+        from .agents import ExploitSynthesis, DetectionSynthesis
+
+        rng = _r.Random(seed)
+        techniques = ["T1059", "T1078", "T1190", "T1046", "T1562", "T1027", "T1105"]
+        frameworks = ["MITRE ATT&CK", "OWASP", "NIST CSF", "CIS Controls"]
+        descriptions = {
+            "Red":    ["Lateral movement via SMB relay", "Credential dumping via LSASS", "Spear-phishing payload delivery", "C2 beacon via DNS tunneling"],
+            "Blue":   ["Isolating compromised host", "Revoking stolen credentials", "Deploying honeypot decoy", "Blocking C2 egress at firewall"],
+            "Purple": ["Writing Sigma rule for SMB relay", "Generating YARA rule for payload", "Mapping detection gap in MITRE", "Updating SIEM detection logic"],
+        }
+        desc = rng.choice(descriptions.get(persona, ["No-op action"]))
+        success_prob = rng.uniform(0.3, 0.95)
+        exploit = None
+        detect = None
+        if persona == "Red" and success_prob > 0.6:
+            exploit = ExploitSynthesis(
+                cve_id=f"CVE-2024-{rng.randint(1000, 9999)}",
+                vulnerability_description="Simulated buffer overflow in target service",
+                synthesized_exploit_code="# mock exploit payload",
+                obfuscation_technique="Base64 polyglot",
+                target_ring=3,
+            )
+        if persona == "Purple":
+            detect = DetectionSynthesis(
+                threat_actor_technique=desc,
+                sigma_rule="title: Mock Rule\ndetection:\n  keywords: [mock]\ncondition: keywords",
+                yara_rule='rule MockRule { strings: $a = "mock" condition: $a }',
+                mitre_d3fend_mapping="D3-NTF",
+            )
+        return AgentAction(
+            persona=persona,
+            action_description=desc,
+            technique_id=rng.choice(techniques),
+            framework=rng.choice(frameworks),
+            success_probability=success_prob,
+            exploit_data=exploit,
+            detection_data=detect,
+        )
+
     async def run_tick_multiplayer(
         self,
         match_id: int,
@@ -149,30 +192,42 @@ class SimulationEngine:
         # Red: player directives go into the existing {cti} slot
         red_cti = prompt_contexts.get("red") or None
 
-        red_action = await agents_orchestrator.get_red_team_action(
-            scenario_tier=self.current_tier,
-            network_state=network_state,
-            cti_context=red_cti,
-        )
+        try:
+            red_action = await agents_orchestrator.get_red_team_action(
+                scenario_tier=self.current_tier,
+                network_state=network_state,
+                cti_context=red_cti,
+            )
+        except Exception as e:
+            print(f"[Engine] Red agent error (tick {self.tick_id}): {e}")
+            red_action = self._mock_agent_action("Red", seed=self.tick_id)
 
         # Purple: synthesise detection rules, influenced by purple player directives
         purple_context_suffix = ""
         if prompt_contexts.get("purple"):
             purple_context_suffix = f" | Purple player directives: {prompt_contexts['purple']}"
 
-        purple_synthesis = await agents_orchestrator.get_purple_team_synthesis(
-            red_action=red_action.action_description + purple_context_suffix,
-        )
+        try:
+            purple_synthesis = await agents_orchestrator.get_purple_team_synthesis(
+                red_action=red_action.action_description + purple_context_suffix,
+            )
+        except Exception as e:
+            print(f"[Engine] Purple agent error (tick {self.tick_id}): {e}")
+            purple_synthesis = self._mock_agent_action("Purple", seed=self.tick_id + 100)
 
         # Blue: respond to the attack, influenced by blue player directives
         blue_context_suffix = ""
         if prompt_contexts.get("blue"):
             blue_context_suffix = f" | Blue player directives: {prompt_contexts['blue']}"
 
-        blue_action = await agents_orchestrator.get_blue_team_action(
-            red_action=red_action.action_description + blue_context_suffix,
-            detection_context=purple_synthesis.detection_data,
-        )
+        try:
+            blue_action = await agents_orchestrator.get_blue_team_action(
+                red_action=red_action.action_description + blue_context_suffix,
+                detection_context=purple_synthesis.detection_data,
+            )
+        except Exception as e:
+            print(f"[Engine] Blue agent error (tick {self.tick_id}): {e}")
+            blue_action = self._mock_agent_action("Blue", seed=self.tick_id + 200)
 
         # --- Determine scoreable outcomes ---
         red_succeeded = red_action.success_probability > 0.5

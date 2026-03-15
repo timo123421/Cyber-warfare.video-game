@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 import { CampaignService } from './campaign.service';
+import { SimulationService } from './simulation.service';
 import { InfiltrationHudComponent } from './infiltration-hud';
 import { SabotageHudComponent } from './sabotage-hud';
 import { DefenseHudComponent } from './defense-hud';
@@ -138,6 +139,7 @@ export class MissionViewComponent implements OnInit {
   router     = inject(Router);
   private route = inject(ActivatedRoute);
   campSvc    = inject(CampaignService);
+  private simSvc = inject(SimulationService);
 
   selectedAction = signal<string | null>(null);
   executing = signal(false);
@@ -159,6 +161,15 @@ export class MissionViewComponent implements OnInit {
         }
       });
     }
+
+    // Populate topology based on mission type
+    const type = this.campSvc.activeMission()?.type ?? 'infiltration';
+    const scenarioMap: Record<string, 'corporate' | 'refinery' | 'bank' | 'airport'> = {
+      infiltration: 'corporate',
+      sabotage:     'refinery',
+      defense:      'bank',
+    };
+    this.simSvc.generateScenario(scenarioMap[type] ?? 'corporate');
   }
 
   availableActions(): string[] {

@@ -29,6 +29,8 @@ export interface AudioItem {
   can_afford: boolean;
 }
 
+export type UiThemeKey = 'cyber' | 'light';
+
 @Injectable({ providedIn: 'root' })
 export class CosmeticsService {
   private http = inject(HttpClient);
@@ -39,6 +41,16 @@ export class CosmeticsService {
   unlockedAudioPacks = signal<string[]>(['default']);
   themes = signal<ThemeItem[]>([]);
   audioPacks = signal<AudioItem[]>([]);
+
+  /** Local UI theme — persisted to localStorage, applied as data-theme on <html> */
+  uiTheme = signal<UiThemeKey>(
+    (localStorage.getItem('ct_ui_theme') as UiThemeKey) ?? 'cyber'
+  );
+
+  setUiTheme(key: UiThemeKey) {
+    localStorage.setItem('ct_ui_theme', key);
+    this.uiTheme.set(key);
+  }
 
   /** CSS variable map derived from active theme's colors */
   themeVars = computed((): ThemeVars => {

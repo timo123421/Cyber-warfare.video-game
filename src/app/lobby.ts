@@ -5,6 +5,7 @@ import { Router } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 import { MatchService } from './match.service';
 import { CampaignService } from './campaign.service';
+import { CosmeticsService } from './cosmetics.service';
 
 @Component({
   selector: 'app-lobby',
@@ -139,6 +140,7 @@ import { CampaignService } from './campaign.service';
         <mat-icon class="text-base">person</mat-icon>
         Solo Practice (single-player)
       </button>
+
     </div>
   `,
 })
@@ -146,6 +148,7 @@ export class LobbyComponent {
   router = inject(Router);
   private matchSvc = inject(MatchService);
   private campSvc = inject(CampaignService);
+  cosmeticsService = inject(CosmeticsService);
 
   // Campaign
   startingCampaign = signal(false);

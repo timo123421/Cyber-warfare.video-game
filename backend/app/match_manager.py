@@ -71,11 +71,17 @@ class MatchRoom:
                     "purple": self.drain_prompts("purple"),
                 }
 
-                tick_outcomes = await self._engine.run_tick_multiplayer(
-                    match_id=self.match_id,
-                    prompt_contexts=prompt_contexts,
-                    redis_channel=self.redis_channel,
-                )
+                try:
+                    tick_outcomes = await self._engine.run_tick_multiplayer(
+                        match_id=self.match_id,
+                        prompt_contexts=prompt_contexts,
+                        redis_channel=self.redis_channel,
+                    )
+                except Exception as tick_err:
+                    print(f"[MatchRoom {self.match_id}] Tick error: {tick_err}")
+                    # Continue loop; engine already published mock telemetry as fallback
+                    await asyncio.sleep(15)
+                    continue
 
                 db = SessionLocal()
                 try:
@@ -90,12 +96,16 @@ class MatchRoom:
                         self.redis_channel,
                         json.dumps({"type": "SCORE_UPDATE", "deltas": score_deltas}),
                     )
+                except Exception as score_err:
+                    print(f"[MatchRoom {self.match_id}] Score error: {score_err}")
                 finally:
                     db.close()
 
                 await asyncio.sleep(15)
 
             await self._finalize_match(redis_client)
+        except Exception as loop_err:
+            print(f"[MatchRoom {self.match_id}] Fatal tick loop error: {loop_err}")
         finally:
             await redis_client.aclose()
 

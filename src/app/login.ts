@@ -3,7 +3,7 @@ import { CommonModule } from '@angular/common';
 import { Router } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 import { HttpClient } from '@angular/common/http';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, timeout } from 'rxjs';
 
 @Component({
   selector: 'app-login',
@@ -51,12 +51,17 @@ export class LoginComponent {
     this.error.set('');
     try {
       const res = await firstValueFrom(
-        this.http.post<{ access_token: string; token_type: string }>('/api/auth/guest', {})
+        this.http.post<{ access_token: string; token_type: string }>('/api/auth/guest', {}).pipe(
+          timeout(8000)
+        )
       );
       localStorage.setItem('cybertwin_token', res.access_token);
       this.router.navigate(['/lobby']);
-    } catch {
-      this.error.set('Could not connect to server. Is the backend running?');
+    } catch (err: any) {
+      const msg = err?.name === 'TimeoutError'
+        ? 'Server did not respond — is the backend running on port 8000?'
+        : (err?.error?.detail ?? err?.message ?? 'Could not connect to server.');
+      this.error.set(msg);
     } finally {
       this.loading.set(false);
     }
