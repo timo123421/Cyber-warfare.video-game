@@ -1,14 +1,65 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;700&display=swap');
+
+:root {
+  --terminal-bg: #020617;
+  --terminal-text: #e2e8f0;
+  --terminal-accent: #06b6d4;
+  --terminal-border: #1e293b;
+  --terminal-glow: #22d3ee;
+}
 
 body {
   margin: 0;
   padding: 0;
-  background-color: #020617;
+  background-color: var(--terminal-bg, #020617);
   color: #f8fafc;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
+  font-family: 'Inter', system-ui, sans-serif;
+}
+
+/* Custom sleek cyber scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(9, 9, 11, 0.7);
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(56, 189, 248, 0.35);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(56, 189, 248, 0.65);
+}
+
+/* Subtle Midnight Protocol hex-grid cyberspace backdrop */
+.cyber-hex-bg {
+  background-color: #030712;
+  background-image:
+    radial-gradient(circle at 20% 15%, rgba(6, 182, 212, 0.12), transparent 45%),
+    radial-gradient(circle at 80% 80%, rgba(168, 85, 247, 0.11), transparent 45%),
+    linear-gradient(rgba(34, 211, 238, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(34, 211, 238, 0.035) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 36px 36px, 36px 36px;
+}
+
+.cyber-card {
+  background: linear-gradient(160deg, rgba(15, 23, 42, 0.88), rgba(9, 9, 11, 0.94));
+  border: 1px solid rgba(51, 65, 85, 0.75);
+  box-shadow: 0 0 24px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+.cyber-card:hover {
+  border-color: var(--terminal-accent, #06b6d4);
+  box-shadow: 0 0 22px rgba(6, 182, 212, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.cyber-glow-accent {
+  box-shadow: 0 0 16px color-mix(in srgb, var(--terminal-glow, #22d3ee) 35%, transparent);
 }
 
 @keyframes scanline {
@@ -27,7 +78,7 @@ body::after {
   background-size: 100% 2px;
   pointer-events: none;
   z-index: 100;
-  opacity: 0.3;
+  opacity: 0.22;
 }
 
 /* ── Light theme ───────────────────────────────────────────── */
@@ -36,6 +87,19 @@ html[data-theme="light"] body {
   color: #0f172a;
 }
 html[data-theme="light"] body::after { opacity: 0; }
+html[data-theme="light"] .cyber-hex-bg {
+  background-color: #f1f5f9;
+  background-image:
+    radial-gradient(circle at 20% 15%, rgba(99, 102, 241, 0.08), transparent 45%),
+    linear-gradient(rgba(99, 102, 241, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(99, 102, 241, 0.06) 1px, transparent 1px);
+  background-size: 100% 100%, 36px 36px, 36px 36px;
+}
+html[data-theme="light"] .cyber-card {
+  background: #ffffff;
+  border-color: #cbd5e1;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+}
 html[data-theme="light"] .bg-black  { background-color: #f1f5f9; }
 html[data-theme="light"] .bg-zinc-950 { background-color: #f8fafc; }
 html[data-theme="light"] .bg-zinc-900 { background-color: #ffffff; }

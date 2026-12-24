@@ -16,8 +16,8 @@ import { firstValueFrom, timeout } from 'rxjs';
           <div class="w-16 h-16 bg-indigo-600/20 rounded-2xl flex items-center justify-center border border-indigo-500/30 mb-4">
             <mat-icon class="text-indigo-500 scale-150">security</mat-icon>
           </div>
-          <h1 class="text-2xl font-bold text-white italic serif">CyberTwin Platform</h1>
-          <p class="text-zinc-500 text-xs font-mono uppercase tracking-widest mt-2">Orchestration Access</p>
+          <h1 class="text-2xl font-bold text-white italic serif">CyberTwin // Midnight Protocol</h1>
+          <p class="text-cyan-400/90 text-xs font-mono uppercase tracking-widest mt-2">Multiplayer Cyber Warfare OS</p>
         </div>
 
         <div class="space-y-4">
@@ -28,7 +28,7 @@ import { firstValueFrom, timeout } from 'rxjs';
           @if (error()) {
             <p class="text-red-400 text-xs text-center">{{ error() }}</p>
           }
-          <p class="text-center text-[10px] text-zinc-600 uppercase tracking-tighter">
+          <p class="text-center text-[11px] text-zinc-400 uppercase tracking-wider">
             Authorized Personnel Only • TIBER-EU Compliant Session
           </p>
         </div>

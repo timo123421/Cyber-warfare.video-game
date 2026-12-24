@@ -5,7 +5,8 @@
     "packageManager": "npm",
     "schematicCollections": [
       "angular-eslint"
-    ]
+    ],
+    "analytics": "8d487a53-1605-4778-87bd-39c453d2486c"
   },
   "newProjectRoot": "projects",
   "projects": {
@@ -36,7 +37,10 @@
             "styles": [
               "src/styles.css"
             ],
-            "scripts": []
+            "scripts": [],
+            "allowedCommonJsDependencies": [
+              "p-retry"
+            ]
           },
           "configurations": {
             "production": {

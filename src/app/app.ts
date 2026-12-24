@@ -10,13 +10,6 @@ import { CosmeticsService } from './cosmetics.service';
   imports: [RouterOutlet],
   template: `
     <router-outlet></router-outlet>
-    <button
-      (click)="toggleTheme()"
-      title="Toggle dark / light"
-      class="fixed bottom-4 right-4 z-[9999] w-9 h-9 rounded-full flex items-center justify-center text-lg shadow-lg border transition-all cursor-pointer
-             bg-zinc-800 border-zinc-600 hover:bg-zinc-700 text-white">
-      {{ cosmeticsService.uiTheme() === 'light' ? '🌙' : '☀️' }}
-    </button>
   `,
   styles: [`
     :host { display: block; height: 100vh; }

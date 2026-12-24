@@ -2,14 +2,16 @@ import { Component, inject, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { Router } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
+import { CyberNavComponent } from './cyber-nav';
 import { CampaignService, MissionBriefing } from './campaign.service';
 
 @Component({
   selector: 'app-campaign-hub',
   standalone: true,
-  imports: [CommonModule, MatIconModule],
+  imports: [CommonModule, MatIconModule, CyberNavComponent],
   template: `
     <div class="min-h-screen flex flex-col font-mono" [class]="hubBg()">
+      <app-cyber-nav></app-cyber-nav>
 
       <!-- Header -->
       <header class="flex items-center gap-4 px-6 py-3 border-b" [class]="headerBorder()">

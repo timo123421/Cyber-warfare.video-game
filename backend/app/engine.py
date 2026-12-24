@@ -172,20 +172,47 @@ class SimulationEngine:
         match_id: int,
         prompt_contexts: Dict[str, str],
         redis_channel: str,
+        level_data: Optional[Dict[str, Any]] = None,
+        team_progression: Optional[Dict[str, Any]] = None,
+        slice_bonuses: Optional[Dict[str, Dict[str, float]]] = None,
     ) -> Dict[str, bool]:
         """
-        Multiplayer tick: calls AI agents with player prompt context injected,
-        publishes telemetry to a match-scoped Redis channel, and returns a
-        tick_outcomes dict for scoring.
+        Multiplayer tick: calls AI agents with player prompt context, generated level
+        topology, and live team stacking bonuses injected; publishes telemetry to a
+        match-scoped Redis channel; and returns a tick_outcomes dict for scoring.
         """
         self.tick_id += 1
         timestamp = datetime.utcnow()
 
-        # Build a brief network state summary from recent history
+        # Build a network state summary grounded in the match's unique generated level & team buffs
         recent = self.history[-3:] if self.history else []
+        level_summary = ""
+        if level_data:
+            node_bits = []
+            for n in (level_data.get("nodes") or [])[:12]:
+                if n.get("type") == "attacker":
+                    continue
+                cve_str = f" CVEs:{','.join(n.get('cves') or [])}" if n.get("cves") else ""
+                node_bits.append(f"{n.get('id')}({n.get('type')} in {n.get('building', 'Core')}{cve_str})")
+            level_summary = (
+                f" Operation: {level_data.get('operation_name')} at {level_data.get('facility_name')}. "
+                f"Crown-jewel target: {level_data.get('primary_target_id')}. "
+                f"Map nodes: {'; '.join(node_bits)}."
+            )
+
+        prog_summary = ""
+        if team_progression:
+            parts = []
+            for t in ("red", "blue", "purple"):
+                tp = team_progression.get(t) or {}
+                parts.append(
+                    f"{t.upper()} L{tp.get('level', 1)}(Off:{tp.get('offensive_stacks', 0)}/Def:{tp.get('defensive_stacks', 0)})"
+                )
+            prog_summary = " Team levels/stacks: " + ", ".join(parts) + "."
+
         network_state = (
             f"Tick {self.tick_id}. Conflict: {self.conflict_level}. "
-            f"Recent ticks: {len(recent)}."
+            f"Recent ticks: {len(recent)}.{level_summary}{prog_summary}"
         )
 
         # --- Inject player prompts into agent context ---
@@ -202,46 +229,70 @@ class SimulationEngine:
             print(f"[Engine] Red agent error (tick {self.tick_id}): {e}")
             red_action = self._mock_agent_action("Red", seed=self.tick_id)
 
-        # Purple: synthesise detection rules, influenced by purple player directives
+        # Purple & Blue run concurrently right after Red to keep multiplayer ticks fast (~5s)
         purple_context_suffix = ""
         if prompt_contexts.get("purple"):
             purple_context_suffix = f" | Purple player directives: {prompt_contexts['purple']}"
 
-        try:
-            purple_synthesis = await agents_orchestrator.get_purple_team_synthesis(
-                red_action=red_action.action_description + purple_context_suffix,
-            )
-        except Exception as e:
-            print(f"[Engine] Purple agent error (tick {self.tick_id}): {e}")
-            purple_synthesis = self._mock_agent_action("Purple", seed=self.tick_id + 100)
-
-        # Blue: respond to the attack, influenced by blue player directives
         blue_context_suffix = ""
         if prompt_contexts.get("blue"):
             blue_context_suffix = f" | Blue player directives: {prompt_contexts['blue']}"
 
-        try:
-            blue_action = await agents_orchestrator.get_blue_team_action(
+        purple_res, blue_res = await asyncio.gather(
+            agents_orchestrator.get_purple_team_synthesis(
+                red_action=red_action.action_description + purple_context_suffix,
+            ),
+            agents_orchestrator.get_blue_team_action(
                 red_action=red_action.action_description + blue_context_suffix,
-                detection_context=purple_synthesis.detection_data,
-            )
-        except Exception as e:
-            print(f"[Engine] Blue agent error (tick {self.tick_id}): {e}")
+                detection_context=None,
+            ),
+            return_exceptions=True,
+        )
+
+        if isinstance(purple_res, Exception):
+            print(f"[Engine] Purple agent error (tick {self.tick_id}): {purple_res}", flush=True)
+            purple_synthesis = self._mock_agent_action("Purple", seed=self.tick_id + 100)
+        else:
+            purple_synthesis = purple_res
+
+        if isinstance(blue_res, Exception):
+            print(f"[Engine] Blue agent error (tick {self.tick_id}): {blue_res}", flush=True)
             blue_action = self._mock_agent_action("Blue", seed=self.tick_id + 200)
+        else:
+            blue_action = blue_res
+
+        # --- Apply stacking offensive/defensive gameplay modifiers ---
+        prog = team_progression or {}
+        r_off = int((prog.get("red") or {}).get("offensive_stacks", 0))
+        r_def = int((prog.get("red") or {}).get("defensive_stacks", 0))
+        b_off = int((prog.get("blue") or {}).get("offensive_stacks", 0))
+        b_def = int((prog.get("blue") or {}).get("defensive_stacks", 0))
+        p_off = int((prog.get("purple") or {}).get("offensive_stacks", 0))
+        p_def = int((prog.get("purple") or {}).get("defensive_stacks", 0))
+
+        sb = slice_bonuses or {}
+        r_slice_off = min(0.15, float((sb.get("red") or {}).get("off", 0.0)))
+        r_slice_def = min(0.12, float((sb.get("red") or {}).get("def", 0.0)))
+        b_slice_def = min(0.15, float((sb.get("blue") or {}).get("def", 0.0)))
+        p_slice_off = min(0.15, float((sb.get("purple") or {}).get("off", 0.0)))
+
+        red_eff = max(0.05, min(0.98, red_action.success_probability + 0.05 * r_off + r_slice_off - 0.04 * b_def - b_slice_def * 0.6 - 0.02 * p_def))
+        blue_eff = max(0.05, min(0.98, blue_action.success_probability + 0.05 * b_def + b_slice_def + 0.03 * b_off + 0.025 * p_def - 0.03 * r_def - r_slice_def * 0.5))
+        purple_eff = max(0.05, min(0.98, purple_synthesis.success_probability + 0.05 * p_off + p_slice_off + 0.03 * p_def - 0.03 * r_def - r_slice_def * 0.5))
 
         # --- Determine scoreable outcomes ---
-        red_succeeded = red_action.success_probability > 0.5
-        blue_blocked = blue_action.success_probability > 0.5 and not red_succeeded
+        red_succeeded = red_eff > 0.5
+        blue_blocked = blue_eff > 0.5 and not red_succeeded
 
         tick_outcomes: Dict[str, bool] = {
             "red_attack_succeeded":   red_succeeded,
-            "node_was_compromised":   red_succeeded and red_action.success_probability > 0.75,
+            "node_was_compromised":   red_succeeded and red_eff > 0.75,
             "kill_chain_advanced":    red_succeeded,
             "attack_was_blocked":     blue_blocked,
-            "node_recovered":         blue_blocked and blue_action.success_probability > 0.7,
-            "detection_fired":        blue_action.success_probability > 0.4,
+            "node_recovered":         blue_blocked and blue_eff > 0.7,
+            "detection_fired":        blue_eff > 0.4,
             "sigma_rule_generated":   purple_synthesis.detection_data is not None,
-            "detection_gap_found":    purple_synthesis.success_probability > 0.6,
+            "detection_gap_found":    purple_eff > 0.6,
             "purple_rule_caught_red": (
                 purple_synthesis.detection_data is not None and red_succeeded
             ),
@@ -257,7 +308,11 @@ class SimulationEngine:
                 success=red_succeeded,
                 cti_payload={
                     "exploit": red_action.exploit_data.synthesized_exploit_code
-                    if red_action.exploit_data else ""
+                    if red_action.exploit_data else "",
+                    "target_node_id": red_action.target_node_id or "",
+                    "action_summary": red_action.action_description[:160],
+                    "off_stacks": str(r_off),
+                    "def_stacks": str(r_def),
                 },
                 white_team_state=WhiteTeamState(
                     tiber_eu_phase=self.tiber_eu_phase,
@@ -273,10 +328,14 @@ class SimulationEngine:
                 framework=blue_action.framework,
                 technique=blue_action.technique_id,
                 vector_type="Network",
-                success=blue_action.success_probability > 0.5,
+                success=blue_eff > 0.5,
                 cti_payload={
                     "sigma": purple_synthesis.detection_data.sigma_rule
-                    if purple_synthesis.detection_data else ""
+                    if purple_synthesis.detection_data else "",
+                    "target_node_id": blue_action.target_node_id or red_action.target_node_id or "",
+                    "action_summary": blue_action.action_description[:160],
+                    "off_stacks": str(b_off),
+                    "def_stacks": str(b_def),
                 },
                 white_team_state=WhiteTeamState(
                     tiber_eu_phase=self.tiber_eu_phase,

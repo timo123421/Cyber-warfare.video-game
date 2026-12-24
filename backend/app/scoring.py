@@ -1,4 +1,4 @@
-from typing import Dict
+from typing import Any, Dict, Optional
 from sqlalchemy.orm import Session
 from . import models
 
@@ -39,16 +39,26 @@ def calculate_tick_scores(
     tick_id: int,
     tick_outcomes: Dict[str, bool],
     db: Session,
+    team_progression: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, int]:
     """
-    Calculate points earned this tick for each team, persist TickScore rows,
-    and update MatchPlayer.total_score. Returns deltas per team.
+    Calculate points earned this tick for each team (scaled by stacking offensive/defensive
+    bonuses), persist TickScore rows, and update MatchPlayer.total_score.
     """
     deltas: Dict[str, int] = {"red": 0, "blue": 0, "purple": 0}
+    prog = team_progression or {}
 
     for outcome_key, (team, points_key) in OUTCOME_MAP.items():
         if tick_outcomes.get(outcome_key):
-            pts = POINTS[team][points_key]
+            base_pts = POINTS[team][points_key]
+            tp = prog.get(team) or {}
+            off_s = int(tp.get("offensive_stacks", 0))
+            def_s = int(tp.get("defensive_stacks", 0))
+            if team == "blue":
+                mult = 1.0 + 0.12 * def_s + 0.08 * off_s
+            else:
+                mult = 1.0 + 0.12 * off_s + 0.08 * def_s
+            pts = int(round(base_pts * mult))
             deltas[team] += pts
             db.add(models.TickScore(
                 match_id=match_id,

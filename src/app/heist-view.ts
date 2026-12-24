@@ -53,6 +53,11 @@ interface HeistState {
         <mat-icon class="text-amber-400 text-base">security</mat-icon>
         <span class="text-amber-400 font-bold tracking-widest text-sm">SYNDICATE HEIST</span>
         <span class="text-zinc-600 text-xs ml-2">{{ heistId() | uppercase }}</span>
+        @if (matchCode()) {
+          <button (click)="copyCode()" class="px-2 py-0.5 rounded bg-zinc-900 border border-amber-700/60 text-xs text-amber-300 font-bold">
+            CO-OP CODE: {{ matchCode() }}
+          </button>
+        }
 
         <!-- Stage progress -->
         <div class="flex items-center gap-2 ml-auto">
@@ -194,6 +199,7 @@ export class HeistViewComponent implements OnInit, OnDestroy {
   private http = inject(HttpClient);
 
   matchId = signal<number>(0);
+  matchCode = signal<string>('');
   heistId = signal<string>('');
   myRole = signal<string | null>(null);
   acting = signal(false);
@@ -215,7 +221,25 @@ export class HeistViewComponent implements OnInit, OnDestroy {
     const hid = this.route.snapshot.queryParamMap.get('heist') ?? 'nsa_datacenter';
     this.matchId.set(id);
     this.heistId.set(hid);
+    this.loadHeistState(id);
     this.connectWs(id);
+  }
+
+  private async loadHeistState(id: number) {
+    try {
+      const st = await firstValueFrom(
+        this.http.get<any>(`/api/matches/${id}/heist/state`, { headers: this.authHeaders() })
+      );
+      if (st.match_code) this.matchCode.set(st.match_code);
+      if (st.heist_id) this.heistId.set(st.heist_id);
+      if (st.my_role) this.myRole.set(st.my_role);
+      if (st.alert_level !== undefined) this.alertLevel.set(st.alert_level);
+      if (st.current_stage !== undefined) this.currentStage.set(st.current_stage);
+    } catch { /* ignore */ }
+  }
+
+  copyCode() {
+    if (this.matchCode()) navigator.clipboard.writeText(this.matchCode());
   }
 
   ngOnDestroy() {
