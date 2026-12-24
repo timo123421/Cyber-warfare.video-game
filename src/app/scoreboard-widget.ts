@@ -1,7 +1,7 @@
 import { Component, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { MatIconModule } from '@angular/material/icon';
-import { MatchService } from './match.service';
+import { MatchService, TeamProgression } from './match.service';
 
 @Component({
   selector: 'app-scoreboard-widget',
@@ -24,6 +24,13 @@ import { MatchService } from './match.service';
               <span [class]="dotClass(entry.team)" class="w-2 h-2 rounded-full"></span>
               <span class="font-mono font-bold text-sm uppercase">{{ entry.team }}</span>
               <span class="text-xs text-zinc-500">{{ entry.player_count }}p</span>
+              @if (teamProg(entry.team); as tp) {
+                <span class="px-1.5 py-0.5 rounded bg-zinc-800 border border-zinc-700 font-mono text-[10px] text-amber-300 font-bold">
+                  L{{ tp.level }}
+                </span>
+                <span class="font-mono text-[10px] text-rose-400" title="Offensive Stacks">⚔️{{ tp.offensive_stacks }}</span>
+                <span class="font-mono text-[10px] text-cyan-400" title="Defensive Stacks">🛡️{{ tp.defensive_stacks }}</span>
+              }
             </div>
             <div class="flex items-center gap-2">
               @if (delta(entry.team); as d) {
@@ -74,5 +81,9 @@ export class ScoreboardWidgetComponent {
 
   delta(team: string): number {
     return this.matchSvc.lastTickDelta()[team] ?? 0;
+  }
+
+  teamProg(team: string): TeamProgression | null {
+    return this.matchSvc.progression()[team] ?? null;
   }
 }

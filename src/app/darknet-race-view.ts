@@ -42,6 +42,11 @@ const PLAYER_COLORS = [
       <!-- Header -->
       <header class="h-12 bg-zinc-950 border-b border-zinc-800 flex items-center px-4 gap-4 shrink-0">
         <span class="text-green-400 font-bold tracking-widest text-sm">DARKNET RACE — BOTNET WAR</span>
+        @if (matchCode()) {
+          <button (click)="copyCode()" class="px-2 py-0.5 rounded bg-zinc-900 border border-green-700/60 text-xs text-green-300 font-bold">
+            CODE: {{ matchCode() }}
+          </button>
+        }
         <div class="flex items-center gap-2 ml-auto">
           <mat-icon [class]="timerColor()" class="text-base">timer</mat-icon>
           <span [class]="timerColor()" class="font-bold">{{ formatTime(raceState().time_remaining) }}</span>
@@ -195,6 +200,7 @@ export class DarknetRaceViewComponent implements OnInit, OnDestroy, AfterViewIni
   private http   = inject(HttpClient);
 
   matchId = signal<number>(0);
+  matchCode = signal<string>('');
   raceState = signal<RaceState>({ type: '', time_remaining: 900, scores: {}, nodes: [] });
   selectedNode = signal<RaceNode | null>(null);
   acting   = signal(false);
@@ -248,9 +254,14 @@ export class DarknetRaceViewComponent implements OnInit, OnDestroy, AfterViewIni
       const data = await firstValueFrom(
         this.http.get<any>(`/api/matches/${matchId}/race/map`, { headers: this.authHeaders() })
       );
+      if (data.match_code) this.matchCode.set(data.match_code);
       this.raceState.update(s => ({ ...s, nodes: data.nodes, scores: data.scores, time_remaining: data.time_remaining }));
       this.layoutNodes();
     } catch { /* race not started yet */ }
+  }
+
+  copyCode() {
+    if (this.matchCode()) navigator.clipboard.writeText(this.matchCode());
   }
 
   private layoutNodes() {

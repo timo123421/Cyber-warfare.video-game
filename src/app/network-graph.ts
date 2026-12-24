@@ -1,7 +1,12 @@
-import { Component, ElementRef, ViewChild, AfterViewInit, inject, effect, OnDestroy, PLATFORM_ID } from '@angular/core';
+import { Component, ElementRef, ViewChild, AfterViewInit, inject, effect, computed, signal, OnDestroy, PLATFORM_ID } from '@angular/core';
 import { CommonModule, isPlatformBrowser } from '@angular/common';
-import { SimulationService, NetworkNode, NetworkFlow } from './simulation.service';
+import { SimulationService, NetworkNode, NetworkFlow, NetworkSegment } from './simulation.service';
 import { CosmeticsService } from './cosmetics.service';
+import { CyberdeckService } from './cyberdeck.service';
+import { SoundService } from './sound.service';
+import { NodeInspectorComponent } from './node-inspector';
+import { renderVisioDiagram2D } from './network-topology-art';
+import { buildHardwareNode3D, buildSegmentPlatforms3D, getHardwareTextureAtlas } from './network-3d-builder';
 import * as d3 from 'd3';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -9,40 +14,94 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 
-interface GraphNode extends NetworkNode, d3.SimulationNodeDatum {
-  x?: number;
-  y?: number;
-  fx?: number | null;
-  fy?: number | null;
-}
-
-interface GraphLink extends d3.SimulationLinkDatum<GraphNode> {
-  source: string | GraphNode;
-  target: string | GraphNode;
-  type: string;
-}
-
 @Component({
   selector: 'app-network-graph',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, NodeInspectorComponent],
   template: `
-    <div class="relative w-full h-full bg-zinc-950 border border-zinc-800 rounded-lg overflow-hidden">
-      <div class="absolute top-2 left-2 z-10 flex gap-2">
-        <span class="px-2 py-0.5 text-[10px] font-mono uppercase tracking-wider bg-zinc-900/80 border border-zinc-700 text-zinc-400">Tactical Infrastructure Map</span>
+    <div class="relative w-full h-full bg-zinc-950 border border-cyan-900/50 rounded-xl overflow-hidden shadow-[inset_0_0_40px_rgba(6,182,212,0.08)]">
+      <!-- Top Tactical Controls & Asymmetric Fog-of-War HUD -->
+      <div class="absolute top-2.5 left-2.5 right-2.5 z-10 flex flex-wrap items-center gap-1.5 pointer-events-none">
+        <span class="pointer-events-auto px-2 py-1 text-[10px] font-mono font-bold uppercase tracking-widest bg-zinc-950/90 border border-cyan-800/60 text-cyan-300 rounded-md shadow">
+          {{ viewMode() === '2d' ? 'Visio 2D Topology' : '3D Hardware Twin' }}
+        </span>
         <button
           (click)="toggleView()"
-          class="px-2 py-0.5 text-[10px] font-mono uppercase tracking-wider bg-cyan-950 border border-cyan-800 text-cyan-400 hover:bg-cyan-900 transition-colors"
-        >
-          Switch to {{ viewMode() === '2d' ? '3D Building View' : '2D Topology' }}
+          class="pointer-events-auto px-2.5 py-1 text-[10px] font-mono font-bold uppercase tracking-wider bg-cyan-950/90 border border-cyan-500/70 text-cyan-200 hover:bg-cyan-800 rounded-md transition-colors shadow">
+          {{ viewMode() === '2d' ? 'Switch to 3D Hardware' : 'Switch to 2D Visio' }}
         </button>
+
+        @if (fogMeta(); as fm) {
+          @if (fm.viewer_role === 'attacker') {
+            <span class="pointer-events-auto px-2 py-1 text-[10px] font-mono bg-amber-950/85 border border-amber-600/60 text-amber-200 rounded-md shadow">
+              🛰️ RECON: {{ fm.discovered_nodes }}/{{ fm.total_nodes }} Systems · Pivots: {{ fm.pivots_count }}
+            </span>
+            @if (deckSvc.activeMatchId()) {
+              <button
+                (click)="quickAction('/sniffer')"
+                [disabled]="acting()"
+                title="Scan next perimeter/frontier host to map hidden internal LAN systems"
+                class="pointer-events-auto px-2.5 py-1 text-[10px] font-mono font-bold bg-sky-900/90 hover:bg-sky-700 border border-sky-400/70 text-white rounded-md transition shadow disabled:opacity-40">
+                ◎ Recon Frontier (/sniffer)
+              </button>
+            }
+          } @else if (fm.viewer_role === 'defender') {
+            <span class="pointer-events-auto px-2 py-1 text-[10px] font-mono bg-sky-950/90 border border-sky-500/60 text-sky-200 rounded-md shadow">
+              🛡️ HUNT: {{ fm.swept_segments }}/{{ fm.total_segments }} Subnets · Threats: {{ fm.detected_threats }}
+            </span>
+            @if (deckSvc.activeMatchId()) {
+              <button
+                (click)="quickAction('/hunt')"
+                [disabled]="acting()"
+                title="Sweep dark subnet to illuminate hosts & uncover hidden attackers"
+                class="pointer-events-auto px-2.5 py-1 text-[10px] font-mono font-bold bg-sky-700 hover:bg-sky-600 border border-sky-300/70 text-white rounded-md transition shadow disabled:opacity-40">
+                🔍 Hunt Next Subnet (/hunt)
+              </button>
+              @if (fm.detected_threats > 0) {
+                <button
+                  (click)="quickAction('/eradicate')"
+                  [disabled]="acting()"
+                  title="Evict Red Team foothold, sever forward pivot & harden compromised host"
+                  class="pointer-events-auto px-2.5 py-1 text-[10px] font-mono font-bold bg-rose-700 hover:bg-rose-600 border border-rose-300 text-white rounded-md transition shadow animate-pulse disabled:opacity-40">
+                  🧼 Eradicate Threat (/eradicate)
+                </button>
+              }
+            }
+          } @else if (!deckSvc.activeMatchId()) {
+            <!-- Sandbox-only Fog Perspective Simulator -->
+            <div class="pointer-events-auto flex items-center gap-1 bg-zinc-950/90 border border-zinc-700 rounded-md px-1.5 py-0.5 text-[10px] font-mono">
+              <span class="text-zinc-400">View:</span>
+              <button (click)="simService.sandboxFogPreview.set('full')"
+                      [class]="simService.sandboxFogPreview() === 'full' ? 'bg-cyan-700 text-white' : 'text-zinc-400 hover:text-white'"
+                      class="px-1.5 py-0.5 rounded">Full</button>
+              <button (click)="simService.sandboxFogPreview.set('attacker')"
+                      [class]="simService.sandboxFogPreview() === 'attacker' ? 'bg-amber-700 text-white' : 'text-zinc-400 hover:text-white'"
+                      class="px-1.5 py-0.5 rounded">Attacker Fog</button>
+              <button (click)="simService.sandboxFogPreview.set('defender')"
+                      [class]="simService.sandboxFogPreview() === 'defender' ? 'bg-sky-700 text-white' : 'text-zinc-400 hover:text-white'"
+                      class="px-1.5 py-0.5 rounded">Defender Dark</button>
+            </div>
+          }
+        }
       </div>
-      
-      <!-- 2D D3 Container -->
+
+      <!-- Bottom Network Architecture Legend -->
+      <div class="absolute bottom-2 left-2.5 z-10 hidden sm:flex flex-wrap items-center gap-2.5 px-3 py-1 rounded-lg bg-zinc-950/88 border border-zinc-800/80 font-mono text-[10px] text-zinc-400">
+        <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-orange-500"></span> WAN Side (Public)</span>
+        <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-amber-400"></span> DMZ (VLAN 10)</span>
+        <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-sky-400"></span> Internal LAN (VLAN 20)</span>
+        <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-fuchsia-400"></span> Restricted Vault (VLAN 99)</span>
+        <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-rose-500"></span> Compromised / ICE</span>
+      </div>
+
+      <!-- 2D Visio Enterprise Network Diagram Container -->
       <svg #svgContainer [class.hidden]="viewMode() === '3d'" class="w-full h-full"></svg>
-      
-      <!-- 3D Three.js Container -->
+
+      <!-- 3D Three.js Textured Hardware Twin Container -->
       <div #threeContainer [class.hidden]="viewMode() === '2d'" class="w-full h-full"></div>
+
+      <!-- Interactive Tactical Node Inspector -->
+      <app-node-inspector></app-node-inspector>
     </div>
   `,
   styles: [`
@@ -54,36 +113,99 @@ interface GraphLink extends d3.SimulationLinkDatum<GraphNode> {
 export class NetworkGraphComponent implements AfterViewInit, OnDestroy {
   @ViewChild('svgContainer') svgContainer!: ElementRef<SVGSVGElement>;
   @ViewChild('threeContainer') threeContainer!: ElementRef<HTMLDivElement>;
-  
-  private simService = inject(SimulationService);
+
+  simService = inject(SimulationService);
   private cosmeticsService = inject(CosmeticsService);
+  deckSvc = inject(CyberdeckService);
+  private sound = inject(SoundService);
   private platformId = inject(PLATFORM_ID);
+
   viewMode = this.simService.viewMode;
-  
-  // 2D D3
-  private simulation!: d3.Simulation<GraphNode, GraphLink>;
+  fogMeta = this.simService.fogMeta;
+  acting = signal(false);
+
+  // Effective displayed nodes/segments (applies sandbox Fog preview ONLY when outside a live match)
+  private displayedState = computed(() => {
+    const rawNodes = this.simService.nodes();
+    const rawLinks = this.simService.links();
+    const rawSegs = this.simService.segments();
+    const fm = this.simService.fogMeta();
+    const isMatch = this.deckSvc.activeMatchId() !== null;
+    const preview = !isMatch ? this.simService.sandboxFogPreview() : 'full';
+
+    if (isMatch || preview === 'full') {
+      return {
+        nodes: rawNodes,
+        links: rawLinks,
+        segments: rawSegs,
+        viewerRole: (fm?.viewer_role ?? 'full') as 'attacker' | 'defender' | 'full',
+      };
+    }
+    if (preview === 'defender') {
+      return {
+        nodes: [] as NetworkNode[],
+        links: [],
+        segments: rawSegs.map(s => ({ ...s, is_shrouded: true, visible_count: 0, swept: false })),
+        viewerRole: 'defender' as const,
+      };
+    }
+    // Attacker Fog preview in sandbox: show WAN + Edge Firewall only
+    const attNodes = rawNodes
+      .filter(n => n.network_side === 'WAN' || n.type === 'firewall')
+      .map(n => ({
+        ...n,
+        fog_visibility: (n.network_side === 'WAN' ? 'scanned' : 'discovered') as 'scanned' | 'discovered',
+      }));
+    const visIds = new Set(attNodes.map(n => n.id));
+    const attLinks = rawLinks.filter(l => visIds.has(l.source) && visIds.has(l.target));
+    const attSegs: NetworkSegment[] = rawSegs.map(s => {
+      const cnt = attNodes.filter(n => n.segment_id === s.id).length;
+      return { ...s, visible_count: cnt, is_shrouded: cnt === 0, swept: cnt > 0 };
+    });
+    return {
+      nodes: attNodes,
+      links: attLinks,
+      segments: attSegs,
+      viewerRole: 'attacker' as const,
+    };
+  });
+
+  // 2D D3 Visio state
   private svg!: d3.Selection<SVGSVGElement, unknown, null, undefined>;
   private g!: d3.Selection<SVGGElement, unknown, null, undefined>;
+  private zoomBehavior!: d3.ZoomBehavior<SVGSVGElement, unknown>;
+  private nodePositions = new Map<string, { x: number; y: number }>();
+  private lastFittedSignature = '';
 
-  // 3D Three.js
+  // 3D Three.js Hardware Twin state
   private scene!: THREE.Scene;
   private camera!: THREE.PerspectiveCamera;
   private renderer!: THREE.WebGLRenderer;
-  private composer!: EffectComposer;
+  private composer?: EffectComposer;
+  private bloomPass?: UnrealBloomPass;
   private controls!: OrbitControls;
   private frameId: number | null = null;
-  
-  private instancedMeshes = new Map<string, THREE.InstancedMesh>();
-  private nodeIndexMap = new Map<string, { type: string, index: number }>();
-  private linesMesh?: THREE.LineSegments;
+  private resizeObserver?: ResizeObserver;
+  private topologyGroup?: THREE.Group;
+  private nodeGroups: THREE.Group[] = [];
+  private huntTargets: THREE.Mesh[] = [];
+  private floorMesh?: THREE.Mesh;
   private raycaster = new THREE.Raycaster();
   private mouse = new THREE.Vector2();
-  private buildingGroup?: THREE.Group;
+  private threeClickHandler = (e: MouseEvent) => this.onThreeClick(e);
 
   constructor() {
     effect(() => {
       if (isPlatformBrowser(this.platformId)) {
-        this.updateGraph();
+        const state = this.displayedState();
+        const sel = this.simService.selectedNodeId();
+        const theme = this.cosmeticsService.uiTheme();
+        void state; void sel; void theme;
+        if (this.viewMode() === '2d') {
+          this.updateGraph2D();
+        } else if (this.scene) {
+          this.updateThreeScene();
+        }
       }
     });
 
@@ -102,88 +224,38 @@ export class NetworkGraphComponent implements AfterViewInit, OnDestroy {
           setTimeout(() => this.initThree(), 0);
         } else {
           this.cleanupThree();
-          setTimeout(() => this.updateGraph(), 0);
+          setTimeout(() => {
+            this.lastFittedSignature = '';
+            this.updateGraph2D();
+          }, 0);
         }
       }
     });
-
-    effect(() => {
-      if (isPlatformBrowser(this.platformId)) {
-        this.updateThreeNodeColors();
-      }
-    });
-
-    effect(() => {
-      if (isPlatformBrowser(this.platformId)) {
-        this.update2DHighlight();
-      }
-    });
-
-    effect(() => {
-      const isLight = this.cosmeticsService.uiTheme() === 'light';
-      const bg = isLight ? 0xf8fafc : 0x09090b;
-      if (this.scene) {
-        (this.scene.background as THREE.Color).set(bg);
-      }
-      if (this.svg) {
-        this.svg.style('background', isLight ? '#f8fafc' : '#09090b');
-      }
-    });
   }
 
-  private update2DHighlight() {
-    if (!this.g) return;
-    const selectedId = this.simService.selectedNodeId();
-    const nodesCount = this.simService.nodes().length;
-    
-    this.g.selectAll('circle')
-      .attr('stroke', (d: any) => {
-        const node = d as GraphNode;
-        if (selectedId === node.id) return '#000';
-        if (node.type === 'domain-controller') return '#f59e0b';
-        if (node.type === 'attacker') return '#dc2626';
-        if (node.type === 'database') return '#10b981';
-        return '#3b82f6';
-      })
-      .attr('stroke-width', (d: any) => {
-        const node = d as GraphNode;
-        return selectedId === node.id ? 4 : (nodesCount > 300 ? 1 : 2);
-      });
-  }
-
-  private updateThreeNodeColors() {
-    if (!this.scene) return;
-    const selectedId = this.simService.selectedNodeId();
-    const color = new THREE.Color();
-
-    this.instancedMeshes.forEach((instancedMesh: THREE.InstancedMesh, type: string) => {
-        const nodes = this.simService.nodes().filter((n: NetworkNode) => n.type === type);
-        nodes.forEach((n: NetworkNode, i: number) => {
-            if (n.id === selectedId) {
-                color.setHex(0xffffff); // Highlight selected
-            } else if (n.status === 'infected') {
-                color.setHex(0xef4444);
-            } else if (n.status === 'monitored') {
-                color.setHex(0x22c55e);
-            } else if (n.type === 'attacker') {
-                color.setHex(0xdc2626);
-            } else if (n.type === 'firewall') {
-                color.setHex(0xf59e0b);
-            } else if (n.type === 'database') {
-                color.setHex(0x10b981);
-            } else {
-                color.setHex(0x94a3b8);
-            }
-            instancedMesh.setColorAt(i, color);
-        });
-        if (instancedMesh.instanceColor) instancedMesh.instanceColor.needsUpdate = true;
-    });
+  private nodeAccent(n: NetworkNode): string {
+    if (n.status === 'infected' || n.threat_detected) return '#f43f5e';
+    if (n.status === 'monitored') return '#38bdf8';
+    if (n.fog_visibility === 'discovered') return '#f59e0b';
+    switch (n.mp_role) {
+      case 'entry': return '#06b6d4';
+      case 'financial': return '#eab308';
+      case 'data': return n.data_extracted ? '#22c55e' : '#10b981';
+      case 'vault': return '#d946ef';
+      case 'security': return '#f97316';
+      default: break;
+    }
+    if (n.network_side === 'WAN') return '#f97316';
+    if (n.type === 'firewall') return '#f97316';
+    if (n.type === 'domain-controller') return '#f59e0b';
+    if (n.type === 'database') return '#10b981';
+    return '#38bdf8';
   }
 
   ngAfterViewInit() {
     if (isPlatformBrowser(this.platformId)) {
-      this.initGraph();
-      this.updateGraph();
+      this.initGraph2D();
+      this.updateGraph2D();
     }
   }
 
@@ -194,107 +266,305 @@ export class NetworkGraphComponent implements AfterViewInit, OnDestroy {
   }
 
   toggleView() {
-    this.simService.viewMode.update(v => v === '2d' ? '3d' : '2d');
+    this.sound.playClick();
+    this.simService.viewMode.update(v => (v === '2d' ? '3d' : '2d'));
   }
+
+  async quickAction(cmd: string) {
+    const mid = this.deckSvc.activeMatchId();
+    if (!mid || this.acting()) return;
+    this.acting.set(true);
+    try {
+      const res = await this.deckSvc.executeCommand(mid, cmd, null, 'inspector');
+      this.sound.playSfx(res.sfx);
+      if (res.source_node_id && res.target_node_id && res.source_node_id !== res.target_node_id) {
+        this.simService.triggerPacketFlow(res.source_node_id, res.target_node_id, res.flow_type || 'scan', cmd, res.flow_status || 'allowed');
+      }
+      if (res.level) {
+        this.simService.applyGeneratedLevel(res.level);
+      } else if (res.netrun_state?.level) {
+        this.simService.applyGeneratedLevel(res.netrun_state.level);
+      }
+    } catch {
+      this.sound.playError();
+    } finally {
+      this.acting.set(false);
+    }
+  }
+
+  private handleHuntSegment(segmentId: string) {
+    if (this.deckSvc.activeMatchId()) {
+      this.quickAction(`/hunt ${segmentId}`);
+    } else {
+      // In standalone sandbox preview, clicking Hunt reveals full diagram
+      this.simService.sandboxFogPreview.set('full');
+      this.sound.playScan();
+    }
+  }
+
+  // ── 2D VISIO DIAGRAM ───────────────────────────────────────────────────────
+
+  private initGraph2D() {
+    const isLight = this.cosmeticsService.uiTheme() === 'light';
+    this.svg = d3.select(this.svgContainer.nativeElement)
+      .style('background', isLight ? '#f8fafc' : '#050a14');
+
+    const defs = this.svg.append('defs');
+    const filter = defs.append('filter').attr('id', 'neonGlow').attr('x', '-40%').attr('y', '-40%').attr('width', '180%').attr('height', '180%');
+    filter.append('feGaussianBlur').attr('stdDeviation', '3').attr('result', 'blur');
+    const merge = filter.append('feMerge');
+    merge.append('feMergeNode').attr('in', 'blur');
+    merge.append('feMergeNode').attr('in', 'SourceGraphic');
+
+    // Crisp Engineering Visio Grid Pattern
+    const pat = defs.append('pattern')
+      .attr('id', 'visioGridPat')
+      .attr('width', 32)
+      .attr('height', 32)
+      .attr('patternUnits', 'userSpaceOnUse');
+    pat.append('path')
+      .attr('d', 'M 32 0 L 0 0 0 32')
+      .attr('fill', 'none')
+      .attr('stroke', 'rgba(56, 189, 248, 0.08)')
+      .attr('stroke-width', 1);
+
+    this.svg.append('rect')
+      .attr('width', '100%')
+      .attr('height', '100%')
+      .attr('fill', 'url(#visioGridPat)')
+      .attr('pointer-events', 'none');
+
+    this.g = this.svg.append('g');
+    this.zoomBehavior = d3.zoom<SVGSVGElement, unknown>()
+      .scaleExtent([0.22, 3.0])
+      .on('zoom', (event) => this.g.attr('transform', event.transform));
+    this.svg.call(this.zoomBehavior);
+  }
+
+  private updateGraph2D() {
+    if (!this.g || !this.svg) return;
+    const isLight = this.cosmeticsService.uiTheme() === 'light';
+    this.svg.style('background', isLight ? '#f8fafc' : '#050a14');
+
+    const { nodes, links, segments, viewerRole } = this.displayedState();
+    const sig = `${this.simService.activeLevel()?.seed ?? 'sandbox'}:${segments.length}:${viewerRole}`;
+    const shouldFit = sig !== this.lastFittedSignature;
+    this.lastFittedSignature = sig;
+
+    this.nodePositions = renderVisioDiagram2D({
+      svg: this.svg,
+      g: this.g,
+      zoomBehavior: this.zoomBehavior,
+      nodes,
+      links,
+      segments,
+      viewerRole,
+      selectedNodeId: this.simService.selectedNodeId(),
+      isLight,
+      fitViewport: shouldFit,
+      onSelectNode: (id) => this.simService.selectedNodeId.set(id),
+      onHuntSegment: (segId) => this.handleHuntSegment(segId),
+    });
+  }
+
+  // ── 3D TEXTURED HARDWARE TWIN ──────────────────────────────────────────────
 
   private initThree() {
     if (this.renderer) return;
-
-    const width = this.threeContainer.nativeElement.clientWidth;
-    const height = this.threeContainer.nativeElement.clientHeight;
-
+    const el = this.threeContainer.nativeElement;
+    const width = el.clientWidth;
+    const height = el.clientHeight;
     if (!width || !height) {
       setTimeout(() => this.initThree(), 100);
       return;
     }
 
-    const sceneBg = this.cosmeticsService.uiTheme() === 'light' ? 0xf8fafc : 0x09090b;
+    const isLight = this.cosmeticsService.uiTheme() === 'light';
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(sceneBg);
-    this.camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 2000);
-    this.camera.position.set(10, 50, 80);
+    this.scene.background = new THREE.Color(isLight ? 0xe2e8f0 : 0x050a14);
+    this.scene.fog = new THREE.FogExp2(isLight ? 0xe2e8f0 : 0x050a14, 0.0024);
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true });
+    this.camera = new THREE.PerspectiveCamera(48, width / height, 0.5, 1600);
+    this.camera.position.set(2, 58, 92);
+
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setSize(width, height);
-    this.renderer.setPixelRatio(window.devicePixelRatio);
-    this.threeContainer.nativeElement.appendChild(this.renderer.domElement);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.1;
+    el.appendChild(this.renderer.domElement);
 
-    // Resize when container changes
+    // Subtle LED-only bloom so metal/server/monitor textures remain razor-sharp
+    try {
+      this.composer = new EffectComposer(this.renderer);
+      this.composer.addPass(new RenderPass(this.scene, this.camera));
+      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), isLight ? 0.0 : 0.22, 0.25, 0.72);
+      this.composer.addPass(this.bloomPass);
+    } catch {
+      this.composer = undefined;
+    }
+
     if (typeof ResizeObserver !== 'undefined') {
-      new ResizeObserver(() => {
-        if (!this.renderer) return;
-        const w = this.threeContainer.nativeElement.clientWidth;
-        const h = this.threeContainer.nativeElement.clientHeight;
-        if (w && h) {
-          this.camera.aspect = w / h;
-          this.camera.updateProjectionMatrix();
-          this.renderer.setSize(w, h);
-        }
-      }).observe(this.threeContainer.nativeElement);
+      this.resizeObserver = new ResizeObserver(() => {
+        requestAnimationFrame(() => {
+          if (!this.renderer) return;
+          const w = el.clientWidth;
+          const h = el.clientHeight;
+          if (w && h) {
+            this.camera.aspect = w / h;
+            this.camera.updateProjectionMatrix();
+            this.renderer.setSize(w, h);
+            this.composer?.setSize(w, h);
+          }
+        });
+      });
+      this.resizeObserver.observe(el);
     }
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.target.set(10, 0, 0);
+    this.controls.target.set(0, 2, 0);
     this.controls.enableDamping = true;
-    this.controls.dampingFactor = 0.05;
+    this.controls.dampingFactor = 0.07;
+    this.controls.maxPolarAngle = Math.PI / 2 - 0.05;
     this.controls.update();
 
-    // Lights
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.8);
-    this.scene.add(ambientLight);
+    // Realistic datacenter studio lighting
+    this.scene.add(new THREE.AmbientLight(0xdbeafe, 1.15));
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.45);
+    keyLight.position.set(40, 85, 55);
+    this.scene.add(keyLight);
+    const fillLight = new THREE.DirectionalLight(0x38bdf8, 0.65);
+    fillLight.position.set(-55, 45, -35);
+    this.scene.add(fillLight);
 
-    const dirLight = new THREE.DirectionalLight(0xffffff, 1.2);
-    dirLight.position.set(30, 60, 40);
-    this.scene.add(dirLight);
+    // Textured Datacenter Raised-Tile Floor
+    const atlas = getHardwareTextureAtlas();
+    const floorGeo = new THREE.PlaneGeometry(260, 160);
+    const floorMat = new THREE.MeshStandardMaterial({
+      map: atlas.floorTile,
+      roughness: 0.75,
+      metalness: 0.22,
+    });
+    this.floorMesh = new THREE.Mesh(floorGeo, floorMat);
+    this.floorMesh.rotation.x = -Math.PI / 2;
+    this.floorMesh.position.y = -0.35;
+    this.scene.add(this.floorMesh);
 
-    const dirLight2 = new THREE.DirectionalLight(0x8888ff, 0.4);
-    dirLight2.position.set(-30, 20, -20);
-    this.scene.add(dirLight2);
-
-    // Grid
-    const gridHelper = new THREE.GridHelper(200, 50, 0x334155, 0x1e293b);
-    (gridHelper.material as THREE.Material).opacity = 0.7;
-    (gridHelper.material as THREE.Material).transparent = true;
-    this.scene.add(gridHelper);
-
-    this.threeContainer.nativeElement.addEventListener('click', this.onThreeClick.bind(this));
-
+    el.addEventListener('click', this.threeClickHandler);
+    this.updateThreeScene();
     this.renderThree();
-    this.updateThreeNodes();
   }
 
-  onThreeClick(event: MouseEvent) {
-      if (!this.camera || !this.scene) return;
-      const rect = this.threeContainer.nativeElement.getBoundingClientRect();
-      this.mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-      this.mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+  private updateThreeScene() {
+    if (!this.scene) return;
+    const isLight = this.cosmeticsService.uiTheme() === 'light';
+    const bgHex = isLight ? 0xe2e8f0 : 0x050a14;
+    (this.scene.background as THREE.Color).set(bgHex);
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.set(bgHex);
+    }
 
-      this.raycaster.setFromCamera(this.mouse, this.camera);
-      
-      const meshes = Array.from(this.instancedMeshes.values());
-      const intersects = this.raycaster.intersectObjects(meshes);
+    if (this.topologyGroup) {
+      this.scene.remove(this.topologyGroup);
+      this.topologyGroup = undefined;
+    }
+    this.nodeGroups = [];
+    this.huntTargets = [];
 
-      if (intersects.length > 0) {
-          const instanceId = intersects[0].instanceId;
-          const mesh = intersects[0].object as THREE.InstancedMesh;
-          let selectedNodeId = null;
-          for (const [id, info] of this.nodeIndexMap.entries()) {
-              if (this.instancedMeshes.get(info.type) === mesh && info.index === instanceId) {
-                  selectedNodeId = id;
-                  break;
-              }
-          }
-          if (selectedNodeId) {
-              this.simService.selectedNodeId.set(selectedNodeId);
-          }
-      } else {
-          this.simService.selectedNodeId.set(null);
+    const { nodes, links, segments, viewerRole } = this.displayedState();
+    this.topologyGroup = new THREE.Group();
+    this.scene.add(this.topologyGroup);
+
+    // 1. Raised 3D Subnet Zone Platforms + WAN/DMZ/LAN/Vault Signboards + Fog Shrouds
+    const { group: segGroup, huntClickTargets } = buildSegmentPlatforms3D(segments, viewerRole, isLight);
+    this.topologyGroup.add(segGroup);
+    this.huntTargets = huntClickTargets;
+
+    // 2. Textured Multi-Part 3D Hardware Models
+    const selectedId = this.simService.selectedNodeId();
+    for (const n of nodes) {
+      const grp = buildHardwareNode3D(n, this.nodeAccent(n), n.id === selectedId, isLight);
+      this.topologyGroup.add(grp);
+      this.nodeGroups.push(grp);
+    }
+
+    // 3. Physical Network Cable Conduits connecting visible hosts
+    const nodeMap = new Map(nodes.map(n => [n.id, n]));
+    for (const lk of links) {
+      const s = nodeMap.get(lk.source);
+      const t = nodeMap.get(lk.target);
+      if (!s?.position || !t?.position) continue;
+      const col = lk.type === 'c2' ? 0xf97316
+        : lk.type === 'mtls' ? 0x22d3ee
+        : lk.type === 'smb' ? 0x818cf8
+        : lk.type === 'data' ? 0xfacc15
+        : 0x38bdf8;
+      const midX = (s.position.x + t.position.x) / 2;
+      const pts = [
+        new THREE.Vector3(s.position.x, 0.35, s.position.z),
+        new THREE.Vector3(midX, 0.35, s.position.z),
+        new THREE.Vector3(midX, 0.35, t.position.z),
+        new THREE.Vector3(t.position.x, 0.35, t.position.z),
+      ];
+      const curve = new THREE.CatmullRomCurve3(pts);
+      const tubeGeo = new THREE.TubeGeometry(curve, 16, lk.boundary_crossing ? 0.22 : 0.14, 6, false);
+      const tubeMat = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.78 });
+      this.topologyGroup.add(new THREE.Mesh(tubeGeo, tubeMat));
+    }
+
+    // Center OrbitControls neatly over all segments
+    if (segments.length > 0 && this.controls) {
+      const minX = Math.min(...segments.map(s => s.x_min));
+      const maxX = Math.max(...segments.map(s => s.x_max));
+      this.controls.target.set((minX + maxX) / 2, 2, 0);
+      this.controls.update();
+    }
+  }
+
+  private onThreeClick(event: MouseEvent) {
+    if (!this.camera || !this.scene) return;
+    const rect = this.threeContainer.nativeElement.getBoundingClientRect();
+    this.mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+    this.mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.mouse, this.camera);
+
+    // 1. Check 3D Hardware Node clicks
+    const nodeHits = this.raycaster.intersectObjects(this.nodeGroups, true);
+    if (nodeHits.length > 0) {
+      const nid = nodeHits[0].object.userData['nodeId'];
+      if (nid) {
+        this.simService.selectedNodeId.set(nid);
+        return;
       }
+    }
+
+    // 2. Check Defender clickable 3D Fog-of-War Hunt Shroud clicks
+    if (this.huntTargets.length > 0) {
+      const huntHits = this.raycaster.intersectObjects(this.huntTargets, false);
+      if (huntHits.length > 0) {
+        const segId = huntHits[0].object.userData['huntSegmentId'];
+        if (segId) {
+          this.handleHuntSegment(segId);
+          return;
+        }
+      }
+    }
+
+    this.simService.selectedNodeId.set(null);
   }
 
   private cleanupThree() {
-    if (this.frameId) cancelAnimationFrame(this.frameId);
+    if (this.frameId) {
+      cancelAnimationFrame(this.frameId);
+      this.frameId = null;
+    }
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = undefined;
+    this.threeContainer?.nativeElement?.removeEventListener('click', this.threeClickHandler);
+    this.nodeGroups = [];
+    this.huntTargets = [];
     if (this.renderer) {
+      this.composer = undefined;
       this.renderer.dispose();
       this.renderer.domElement.remove();
       (this.renderer as unknown as null) = null;
@@ -304,177 +574,14 @@ export class NetworkGraphComponent implements AfterViewInit, OnDestroy {
   private renderThree() {
     this.frameId = requestAnimationFrame(() => this.renderThree());
     this.controls.update();
-    this.renderer.render(this.scene, this.camera);
-  }
-
-  private updateThreeNodes() {
-    if (!this.scene) return;
-
-    // Clear existing
-    this.instancedMeshes.forEach((m: THREE.InstancedMesh) => {
-        m.geometry.dispose();
-        (m.material as THREE.Material).dispose();
-        this.scene.remove(m);
-    });
-    this.instancedMeshes.clear();
-    this.nodeIndexMap.clear();
-
-    if (this.buildingGroup) {
-        this.scene.remove(this.buildingGroup);
+    if (this.composer && this.cosmeticsService.uiTheme() !== 'light') {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
     }
-    this.buildingGroup = new THREE.Group();
-    this.scene.add(this.buildingGroup);
-
-    const nodes = this.simService.nodes();
-    const buildings = new Set(nodes.map(n => n.building).filter(b => !!b));
-
-    // Create buildings
-    buildings.forEach((bName: string | undefined) => {
-      if (!bName) return;
-      const bNodes = nodes.filter((n: NetworkNode) => n.building === bName);
-      if (bNodes.length === 0) return;
-      
-      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, maxY = -Infinity;
-      bNodes.forEach((n: NetworkNode) => {
-          if (n.position) {
-              minX = Math.min(minX, n.position.x);
-              maxX = Math.max(maxX, n.position.x);
-              minZ = Math.min(minZ, n.position.z);
-              maxZ = Math.max(maxZ, n.position.z);
-              maxY = Math.max(maxY, n.position.y);
-          }
-      });
-
-      const width = Math.max(10, maxX - minX + 4);
-      const depth = Math.max(10, maxZ - minZ + 4);
-      const height = Math.max(8, maxY + 2);
-      const centerX = (minX + maxX) / 2;
-      const centerZ = (minZ + maxZ) / 2;
-
-      // Building Glass Shell
-      const geo = new THREE.BoxGeometry(width, height, depth);
-      const mat = new THREE.MeshPhysicalMaterial({ 
-        color: 0xeeeeee, 
-        transparent: true, 
-        opacity: 0.15, 
-        roughness: 0.1,
-        metalness: 0.2,
-        side: THREE.DoubleSide
-      });
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(centerX, height / 2, centerZ);
-      this.buildingGroup!.add(mesh);
-
-      // Floors
-      const numFloors = Math.ceil(height / 4);
-      const floorGeo = new THREE.BoxGeometry(width - 0.2, 0.1, depth - 0.2);
-      const floorMat = new THREE.MeshPhongMaterial({ color: 0xdddddd, transparent: true, opacity: 0.5 });
-      for (let i = 0; i < numFloors; i++) {
-          const floorMesh = new THREE.Mesh(floorGeo, floorMat);
-          floorMesh.position.set(centerX, i * 4, centerZ);
-          this.buildingGroup!.add(floorMesh);
-      }
-
-      // Label
-      const canvas = document.createElement('canvas');
-      const ctx = canvas.getContext('2d')!;
-      canvas.width = 512;
-      canvas.height = 128;
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
-      ctx.fillRect(0, 0, 512, 128);
-      ctx.fillStyle = '#333333';
-      ctx.font = 'bold 48px monospace';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(bName!, 256, 64);
-      const tex = new THREE.CanvasTexture(canvas);
-      const spriteMat = new THREE.SpriteMaterial({ map: tex });
-      const sprite = new THREE.Sprite(spriteMat);
-      sprite.position.set(centerX, height + 2, centerZ);
-      sprite.scale.set(10, 2.5, 1);
-      this.buildingGroup!.add(sprite);
-    });
-
-    // Group nodes by type
-    const nodesByType = new Map<string, NetworkNode[]>();
-    nodes.forEach(n => {
-        const t = n.type;
-        if (!nodesByType.has(t)) nodesByType.set(t, []);
-        nodesByType.get(t)!.push(n);
-    });
-
-    const dummy = new THREE.Object3D();
-
-    nodesByType.forEach((typeNodes: NetworkNode[], type: string) => {
-        let geo: THREE.BufferGeometry;
-        if (type === 'server' || type === 'domain-controller') {
-            geo = new THREE.BoxGeometry(3, 6, 3);
-        } else if (type === 'database') {
-            geo = new THREE.CylinderGeometry(2, 2, 5, 16);
-        } else if (type === 'plc' || type === 'scada') {
-            geo = new THREE.BoxGeometry(2, 3, 2);
-        } else if (type === 'firewall') {
-            geo = new THREE.BoxGeometry(5, 4, 1.5);
-        } else if (type === 'router' || type === 'switch') {
-            geo = new THREE.BoxGeometry(4, 1, 3);
-        } else if (type === 'attacker') {
-            geo = new THREE.SphereGeometry(2.5, 16, 16);
-        } else {
-            geo = new THREE.BoxGeometry(2.5, 2, 1.5);
-        }
-
-        const mat = new THREE.MeshPhongMaterial({
-            color: 0xffffff,
-            shininess: 60,
-        });
-        const instancedMesh = new THREE.InstancedMesh(geo, mat, typeNodes.length);
-        instancedMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        if (instancedMesh.instanceColor) instancedMesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
-
-        typeNodes.forEach((n: NetworkNode, i: number) => {
-            const pos = n.position || { x: 0, y: 0, z: 0 };
-            dummy.position.set(pos.x, pos.y + 0.5, pos.z);
-            dummy.updateMatrix();
-            instancedMesh.setMatrixAt(i, dummy.matrix);
-            this.nodeIndexMap.set(n.id, { type, index: i });
-        });
-
-        instancedMesh.instanceMatrix.needsUpdate = true;
-        this.scene.add(instancedMesh);
-        this.instancedMeshes.set(type, instancedMesh);
-    });
-    
-    this.updateThreeNodeColors();
-    this.drawThreeLinks();
   }
 
-  private drawThreeLinks() {
-      if (this.linesMesh) {
-          this.scene.remove(this.linesMesh);
-          this.linesMesh.geometry.dispose();
-          (this.linesMesh.material as THREE.Material).dispose();
-      }
-      
-      const links = this.simService.links();
-      const nodes = this.simService.nodes();
-      const nodeMap = new Map(nodes.map(n => [n.id, n]));
-
-      const points: number[] = [];
-      links.forEach((l: any) => {
-          const s = nodeMap.get(l.source);
-          const t = nodeMap.get(l.target);
-          if (s && t && s.position && t.position) {
-              points.push(s.position.x, s.position.y + 0.5, s.position.z);
-              points.push(t.position.x, t.position.y + 0.5, t.position.z);
-          }
-      });
-
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
-      const mat = new THREE.LineBasicMaterial({ color: 0xcccccc, transparent: true, opacity: 0.6 });
-      this.linesMesh = new THREE.LineSegments(geo, mat);
-      this.scene.add(this.linesMesh);
-  }
+  // ── LIVE PACKET FLOW ANIMATIONS (2D VISIO & 3D HARDWARE) ───────────────────
 
   private animateFlows(flows: NetworkFlow[]) {
     if (this.viewMode() === '2d') {
@@ -486,325 +593,86 @@ export class NetworkGraphComponent implements AfterViewInit, OnDestroy {
 
   private animateFlows3D(flows: NetworkFlow[]) {
     if (!this.scene) return;
-
-    const nodes = this.simService.nodes();
-    const nodeMap = new Map(nodes.map(n => [n.id, n]));
-
+    const nodeMap = new Map(this.displayedState().nodes.map(n => [n.id, n]));
     flows.forEach(flow => {
-      const sourceNode = nodeMap.get(flow.source);
-      const targetNode = nodeMap.get(flow.target);
-
-      if (sourceNode && targetNode && sourceNode.position && targetNode.position) {
-        const color = flow.status === 'blocked' ? 0xef4444 : 
-                     flow.type === 'exploit' ? 0xdc2626 :
-                     flow.type === 'scan' ? 0xeab308 :
-                     flow.type === 'c2' ? 0x06b6d4 : 0x22c55e;
-
-        const geo = new THREE.SphereGeometry(0.1, 8, 8);
-        const mat = new THREE.MeshBasicMaterial({ color });
-        const packet = new THREE.Mesh(geo, mat);
+      const s = nodeMap.get(flow.source);
+      const t = nodeMap.get(flow.target);
+      if (s?.position && t?.position) {
+        const color = flow.status === 'blocked' ? 0xef4444
+          : flow.type === 'exploit' ? 0xf43f5e
+          : flow.type === 'scan' ? 0x38bdf8
+          : flow.type === 'c2' ? 0x22d3ee
+          : flow.type === 'data' ? 0xfacc15
+          : 0x3b82f6;
+        const packet = new THREE.Mesh(
+          new THREE.SphereGeometry(0.65, 10, 10),
+          new THREE.MeshBasicMaterial({ color })
+        );
         this.scene.add(packet);
-
-        const start = new THREE.Vector3(sourceNode.position.x, sourceNode.position.y + 0.5, sourceNode.position.z);
-        const end = new THREE.Vector3(targetNode.position.x, targetNode.position.y + 0.5, targetNode.position.z);
-        
-        const duration = 3000; // Slower as requested
+        const start = new THREE.Vector3(s.position.x, 1.5, s.position.z);
+        const end = new THREE.Vector3(t.position.x, 1.5, t.position.z);
         const startTime = Date.now();
-
-        const animate = () => {
-          const now = Date.now();
-          const p = (now - startTime) / duration;
-
-          if (p < 1) {
+        const duration = 1400;
+        const step = () => {
+          const p = (Date.now() - startTime) / duration;
+          if (p < 1 && this.scene) {
             packet.position.lerpVectors(start, end, p);
-            requestAnimationFrame(animate);
+            requestAnimationFrame(step);
           } else {
-            this.scene.remove(packet);
+            this.scene?.remove(packet);
             packet.geometry.dispose();
             (packet.material as THREE.Material).dispose();
           }
         };
-        animate();
+        step();
       }
     });
   }
 
   private animateFlows2D(flows: NetworkFlow[]) {
     if (!this.g) return;
-
-    const nodes = this.simulation.nodes();
-    
     flows.forEach((flow: NetworkFlow) => {
-      const sourceNode = nodes.find((n: GraphNode) => n.id === flow.source);
-      const targetNode = nodes.find((n: GraphNode) => n.id === flow.target);
+      const s = this.nodePositions.get(flow.source);
+      const t = this.nodePositions.get(flow.target);
+      if (!s || !t) return;
 
-      if (sourceNode && targetNode) {
-        const packet = this.g.append('g')
-          .attr('class', 'packet-group');
+      const color = flow.status === 'blocked' ? '#ef4444'
+        : flow.type === 'exploit' ? '#f43f5e'
+        : flow.type === 'scan' ? '#38bdf8'
+        : flow.type === 'c2' ? '#22d3ee'
+        : flow.type === 'data' ? '#facc15'
+        : '#3b82f6';
 
-        const color = flow.status === 'blocked' ? '#ef4444' : 
-                     flow.type === 'exploit' ? '#dc2626' :
-                     flow.type === 'scan' ? '#eab308' :
-                     flow.type === 'c2' ? '#06b6d4' : '#22c55e';
-
-        // Packet circle
-        packet.append('circle')
-          .attr('r', 4)
-          .attr('fill', color)
-          .attr('stroke', '#fff')
-          .attr('stroke-width', 1);
-
-        // Payload label
-        packet.append('text')
-          .attr('dy', -10)
-          .attr('text-anchor', 'middle')
-          .attr('fill', color)
-          .attr('font-size', '8px')
-          .attr('font-family', 'monospace')
-          .attr('font-weight', 'bold')
-          .text(`${flow.status === 'blocked' ? 'BLOCKED: ' : ''}${flow.payload}`);
-
-        // Animation
-        const duration = 2000;
-        packet
-          .attr('transform', `translate(${sourceNode.x},${sourceNode.y})`)
-          .transition()
-          .duration(duration)
-          .ease(d3.easeLinear)
-          .attr('transform', `translate(${targetNode.x},${targetNode.y})`)
-          .on('end', () => {
-            if (flow.status === 'blocked') {
-              // Show "blocked" explosion
-              packet.select('circle')
-                .transition()
-                .duration(500)
-                .attr('r', 15)
-                .attr('opacity', 0)
-                .remove();
-              packet.select('text')
-                .transition()
-                .duration(500)
-                .attr('opacity', 0)
-                .remove();
-            } else {
-              packet.remove();
-            }
-          });
-      }
-    });
-  }
-
-  private initGraph() {
-    const width = this.svgContainer.nativeElement.clientWidth || 800;
-    const height = this.svgContainer.nativeElement.clientHeight || 600;
-
-    this.svg = d3.select(this.svgContainer.nativeElement);
-    this.g = this.svg.append('g');
-
-    const zoom = d3.zoom<SVGSVGElement, unknown>()
-      .scaleExtent([0.1, 4])
-      .on('zoom', (event) => {
-        this.g.attr('transform', event.transform);
-      });
-
-    this.svg.call(zoom);
-
-    this.simulation = d3.forceSimulation<GraphNode>()
-      .force('link', d3.forceLink<GraphNode, GraphLink>().id((d: any) => d.id).distance(100))
-      .force('charge', d3.forceManyBody().strength(-300))
-      .force('center', d3.forceCenter(width / 2, height / 2));
-  }
-
-  private updateGraph() {
-    if (!this.g) return;
-
-    const nodes: GraphNode[] = this.simService.nodes().map((n: NetworkNode) => ({ ...n }));
-    const links: GraphLink[] = this.simService.links().map((l: any) => ({ ...l }));
-
-    // Clear previous
-    this.g.selectAll('*').remove();
-
-    const width = this.svgContainer.nativeElement.clientWidth || 800;
-    const height = this.svgContainer.nativeElement.clientHeight || 600;
-
-    if (nodes.length > 300) {
-        // Static layout based on 3D positions
-        const minX = Math.min(...nodes.map((n: GraphNode) => n.position?.x || 0));
-        const maxX = Math.max(...nodes.map((n: GraphNode) => n.position?.x || 0));
-        const minZ = Math.min(...nodes.map((n: GraphNode) => n.position?.z || 0));
-        const maxZ = Math.max(...nodes.map((n: GraphNode) => n.position?.z || 0));
-        
-        const scaleX = width / (maxX - minX || 1) * 0.8;
-        const scaleZ = height / (maxZ - minZ || 1) * 0.8;
-
-        nodes.forEach((n: GraphNode) => {
-            n.x = width/2 + ((n.position?.x || 0) - (minX+maxX)/2) * scaleX;
-            n.y = height/2 + ((n.position?.z || 0) - (minZ+maxZ)/2) * scaleZ;
-            n.fx = n.x;
-            n.fy = n.y;
-        });
-    }
-
-    // Links
-    const link = this.g.append('g')
-      .selectAll('line')
-      .data(links)
-      .enter().append('line')
-      .attr('stroke', (d: any) => {
-        switch(d.type) {
-          case 'smb': return '#94a3b8';
-          case 'mtls': return '#22c55e';
-          case 'dns': return '#3b82f6';
-          default: return '#cbd5e1';
-        }
-      })
-      .attr('stroke-width', 1)
-      .attr('stroke-dasharray', (d: any) => d.type === 'mtls' ? '4,2' : 'none');
-
-    // Nodes
-    const node = this.g.append('g')
-      .selectAll('g')
-      .data(nodes)
-      .enter().append('g');
-
-    if (nodes.length <= 300) {
-      node.call(d3.drag<SVGGElement, GraphNode>()
-        .on('start', (event, d) => {
-          if (!event.active) this.simulation.alphaTarget(0.3).restart();
-          d.fx = d.x;
-          d.fy = d.y;
-        })
-        .on('drag', (event, d) => {
-          d.fx = event.x;
-          d.fy = event.y;
-        })
-        .on('end', (event, d) => {
-          if (!event.active) this.simulation.alphaTarget(0);
-          d.fx = null;
-          d.fy = null;
-        })
-      );
-    }
-
-    node.append('circle')
-      .attr('r', nodes.length > 300 ? 5 : 18)
-      .attr('fill', (d: any) => {
-        if (d.status === 'infected') return '#ef4444';
-        if (d.status === 'monitored') return '#22c55e';
-        return '#ffffff';
-      })
-      .attr('stroke', (d: any) => {
-        if (this.simService.selectedNodeId() === d.id) return '#000';
-        if (d.type === 'domain-controller') return '#f59e0b';
-        if (d.type === 'attacker') return '#dc2626';
-        if (d.type === 'database') return '#10b981';
-        return '#3b82f6';
-      })
-      .attr('stroke-width', (d: any) => this.simService.selectedNodeId() === d.id ? 4 : (nodes.length > 300 ? 1 : 2))
-      .attr('class', (d: any) => d.status === 'infected' ? 'animate-pulse' : '')
-      .on('click', (event: any, d: any) => {
-        event.stopPropagation();
-        this.simService.selectedNodeId.set(d.id);
-      });
-
-    this.svg.on('click', () => {
-      this.simService.selectedNodeId.set(null);
-    });
-
-    if (nodes.length <= 300) {
-      node.append('text')
-        .attr('class', 'material-icons')
+      const packet = this.g.append('g').attr('class', 'packet-group');
+      packet.append('circle')
+        .attr('r', 5.5)
+        .attr('fill', color)
+        .attr('stroke', '#ffffff')
+        .attr('stroke-width', 1.4)
+        .attr('filter', 'url(#neonGlow)');
+      packet.append('text')
+        .attr('dy', -11)
         .attr('text-anchor', 'middle')
-        .attr('dominant-baseline', 'central')
-        .attr('fill', (d: any) => d.status === 'infected' || d.status === 'monitored' ? '#fff' : '#475569')
-        .attr('font-size', '20px')
-        .text((d: any) => {
-          switch(d.type) {
-            case 'firewall': return 'security';
-            case 'domain-controller': return 'dns';
-            case 'workstation': return 'laptop';
-            case 'server': return 'storage';
-            case 'database': return 'dataset';
-            case 'attacker': return 'terminal';
-            case 'ou': return 'account_tree';
-            case 'plc': return 'settings_input_component';
-            case 'scada': return 'precision_manufacturing';
-            case 'iot-sensor': return 'sensors';
-            case 'atm': return 'atm';
-            case 'kiosk': return 'smart_display';
-            case 'router': return 'router';
-            default: return 'help';
-          }
-        });
-
-      node.append('text')
-        .attr('dy', 35)
-        .attr('text-anchor', 'middle')
-        .attr('fill', '#334155')
-        .attr('font-size', '10px')
+        .attr('fill', color)
+        .attr('font-size', '9px')
+        .attr('font-family', 'monospace')
         .attr('font-weight', 'bold')
-        .attr('font-family', 'monospace')
-        .text((d: any) => d.label);
+        .text(`${flow.status === 'blocked' ? 'BLOCKED: ' : ''}${flow.payload}`);
 
-      node.append('text')
-        .attr('dy', 48)
-        .attr('text-anchor', 'middle')
-        .attr('fill', '#64748b')
-        .attr('font-size', '8px')
-        .attr('font-family', 'monospace')
-        .text((d: any) => {
-          const details = [];
-          if (d.ip) details.push(d.ip);
-          if (d.vlan) details.push(`VLAN${d.vlan}`);
-          if (d.subnet) details.push(d.subnet);
-          return details.join(' | ');
+      packet
+        .attr('transform', `translate(${s.x},${s.y})`)
+        .transition()
+        .duration(1200)
+        .ease(d3.easeCubicOut)
+        .attr('transform', `translate(${t.x},${t.y})`)
+        .on('end', () => {
+          packet.select('circle')
+            .transition()
+            .duration(300)
+            .attr('r', flow.status === 'blocked' ? 18 : 12)
+            .attr('opacity', 0)
+            .on('end', () => packet.remove());
         });
-        
-      node.append('text')
-        .attr('dy', 58)
-        .attr('text-anchor', 'middle')
-        .attr('fill', '#94a3b8')
-        .attr('font-size', '7px')
-        .attr('font-family', 'monospace')
-        .text((d: any) => d.ports ? `PORTS: ${d.ports.join(',')}` : '');
-    }
-
-    if (nodes.length > 300) {
-      // Static placement
-      link
-        .attr('x1', (d: any) => {
-            const source = nodes.find((n: GraphNode) => n.id === (typeof d.source === 'object' ? (d.source as { id: string }).id : d.source));
-            return source ? source.x! : 0;
-        })
-        .attr('y1', (d: any) => {
-            const source = nodes.find((n: GraphNode) => n.id === (typeof d.source === 'object' ? (d.source as { id: string }).id : d.source));
-            return source ? source.y! : 0;
-        })
-        .attr('x2', (d: any) => {
-            const target = nodes.find((n: GraphNode) => n.id === (typeof d.target === 'object' ? (d.target as { id: string }).id : d.target));
-            return target ? target.x! : 0;
-        })
-        .attr('y2', (d: any) => {
-            const target = nodes.find((n: GraphNode) => n.id === (typeof d.target === 'object' ? (d.target as { id: string }).id : d.target));
-            return target ? target.y! : 0;
-        });
-
-      node.attr('transform', (d: any) => `translate(${d.x || 0},${d.y || 0})`);
-    } else {
-      this.simulation.nodes(nodes);
-      (this.simulation.force('link') as d3.ForceLink<GraphNode, GraphLink>).links(links);
-      this.simulation.alpha(1).restart();
-
-      this.simulation.on('tick', () => {
-        link
-          .attr('x1', (d: any) => (d.source as GraphNode).x || 0)
-          .attr('y1', (d: any) => (d.source as GraphNode).y || 0)
-          .attr('x2', (d: any) => (d.target as GraphNode).x || 0)
-          .attr('y2', (d: any) => (d.target as GraphNode).y || 0);
-
-        node
-          .attr('transform', (d: any) => `translate(${d.x || 0},${d.y || 0})`);
-      });
-    }
+    });
   }
 }

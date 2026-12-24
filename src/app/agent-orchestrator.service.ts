@@ -50,7 +50,7 @@ export class AgentOrchestratorService {
 
     const ai = new GoogleGenAI({ apiKey: key });
     const response = await ai.models.generateContent({
-      model: "gemini-3-flash-latest",
+      model: "gemini-4-hydrogen",
       config: {
         responseMimeType: "application/json",
         responseSchema: {

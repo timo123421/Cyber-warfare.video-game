@@ -11,14 +11,24 @@ import { HeistViewComponent } from './heist-view';
 import { HordeViewComponent } from './horde-view';
 import { InfamyLeaderboardComponent } from './infamy-leaderboard';
 import { CosmeticsShopComponent } from './cosmetics-shop';
+import { MidnightNetrunComponent } from './midnight-netrun';
+import { BlackMarketDeckComponent } from './black-market-deck';
+import { InboxContractsComponent } from './inbox-contracts';
+import { SiegeViewComponent } from './siege-view';
+import { DarknetRaceViewComponent } from './darknet-race-view';
 
 export const routes: Routes = [
   { path: 'login', component: LoginComponent },
   { path: 'lobby', component: LobbyComponent },
   { path: 'match/:id', component: WarRoomMultiplayerComponent },
+  { path: 'netrun/:id', component: MidnightNetrunComponent },
+  { path: 'siege/:id', component: SiegeViewComponent },
+  { path: 'race/:id', component: DarknetRaceViewComponent },
   { path: 'ghost/:id', component: GhostMachineViewComponent },
   { path: 'heist/:id', component: HeistViewComponent },
   { path: 'horde/:id', component: HordeViewComponent },
+  { path: 'deck', component: BlackMarketDeckComponent },
+  { path: 'inbox', component: InboxContractsComponent },
   { path: 'campaign', component: CampaignHubComponent },
   { path: 'campaign/mission/:id', component: MissionViewComponent },
   { path: 'leaderboard', component: InfamyLeaderboardComponent },

@@ -220,3 +220,25 @@ class SeasonRank(Base):
 
     user = relationship("User")
     season = relationship("Season")
+
+
+# ─── MIDNIGHT PROTOCOL CYBERDECK & REPUTATION ─────────────────────────────────
+
+class CyberdeckProfile(Base):
+    __tablename__ = "cyberdeck_profiles"
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), unique=True, index=True)
+    callsign = Column(String, default="DATA")
+    credits = Column(Integer, default=600)
+    equipped_deck = Column(String, default="mk1_homebrew")
+    unlocked_decks = Column(JSON, default=list)
+    unlocked_programs = Column(JSON, default=dict)
+    equipped_programs = Column(JSON, default=list)
+    white_hat = Column(Integer, default=10)
+    grey_hat = Column(Integer, default=15)
+    black_hat = Column(Integer, default=10)
+    read_emails = Column(JSON, default=list)
+    completed_contracts = Column(JSON, default=list)
+    netruns_completed = Column(Integer, default=0)
+
+    user = relationship("User")

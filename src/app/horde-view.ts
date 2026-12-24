@@ -56,6 +56,11 @@ const ENEMY_COLORS: Record<string, string> = {
       <header class="h-14 bg-zinc-950 border-b border-zinc-800 flex items-center px-4 gap-4 shrink-0">
         <mat-icon class="text-red-500">crisis_alert</mat-icon>
         <span class="text-red-400 font-bold tracking-widest">ENDLESS HORDE</span>
+        @if (matchCode()) {
+          <button (click)="copyCode()" class="px-2 py-0.5 rounded bg-zinc-900 border border-red-800/60 text-xs text-red-300 font-bold">
+            CO-OP CODE: {{ matchCode() }}
+          </button>
+        }
 
         <!-- Server HP — prominent -->
         <div class="flex items-center gap-3 mx-auto">
@@ -163,18 +168,32 @@ const ENEMY_COLORS: Record<string, string> = {
 
           <!-- Defend console -->
           <div class="bg-zinc-900 border border-zinc-800 rounded-xl p-3">
-            <p class="text-xs text-zinc-500 uppercase tracking-widest mb-2">Defense Directive</p>
+            <p class="text-xs text-zinc-500 uppercase tracking-widest mb-2">Instant Cyberdeck Defenses</p>
+            <div class="grid grid-cols-1 gap-1.5 mb-2.5">
+              <button (click)="quickDefend('Deploy Gatekeeper Firewall barrier against incoming swarm')" [disabled]="acting() || gameOver()"
+                      class="py-1.5 px-2 rounded bg-blue-950/70 hover:bg-blue-900 border border-blue-700/60 text-blue-200 text-[11px] font-bold text-left transition">
+                🛡 Gatekeeper Barrier
+              </button>
+              <button (click)="quickDefend('Launch Hive counter-swarm against active APT agents')" [disabled]="acting() || gameOver()"
+                      class="py-1.5 px-2 rounded bg-rose-950/70 hover:bg-rose-900 border border-rose-700/60 text-rose-200 text-[11px] font-bold text-left transition">
+                ⚡ Hive Counter-Swarm
+              </button>
+              <button (click)="quickDefend('Execute Purge antidote on worms and quarantine tracers')" [disabled]="acting() || gameOver()"
+                      class="py-1.5 px-2 rounded bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-700/60 text-emerald-200 text-[11px] font-bold text-left transition">
+                ✦ Purge Worm Swarm
+              </button>
+            </div>
             <textarea
               [(ngModel)]="directive"
-              rows="3"
-              placeholder="Coordinate your team's defense…"
+              rows="2"
+              placeholder="Or type custom defense directive…"
               class="w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1.5 text-xs text-white focus:outline-none focus:border-red-500 resize-none mb-2">
             </textarea>
-            <button (click)="sendDirective()" [disabled]="acting() || !directive.trim()"
+            <button (click)="sendDirective()" [disabled]="acting() || !directive.trim() || gameOver()"
               class="w-full py-2 text-xs font-bold rounded transition-all
                 bg-red-900 hover:bg-red-800 disabled:opacity-40 text-red-300">
               <mat-icon class="text-xs align-middle mr-1">shield</mat-icon>
-              {{ acting() ? 'DEFENDING…' : 'SEND DIRECTIVE' }}
+              {{ acting() ? 'DEFENDING…' : 'FIRE COUNTERMEASURE' }}
             </button>
           </div>
 
@@ -222,6 +241,7 @@ export class HordeViewComponent implements OnInit, OnDestroy {
   private http = inject(HttpClient);
 
   matchId = signal<number>(0);
+  matchCode = signal<string>('');
   serverHp = signal<number>(100);
   wave = signal<number>(0);
   totalScore = signal<number>(0);
@@ -241,8 +261,28 @@ export class HordeViewComponent implements OnInit, OnDestroy {
   ngOnInit() {
     const id = Number(this.route.snapshot.paramMap.get('id'));
     this.matchId.set(id);
+    this.loadInitialState(id);
     this.connectWs(id);
     this.startCountdown();
+  }
+
+  private async loadInitialState(id: number) {
+    try {
+      const st = await firstValueFrom(
+        this.http.get<any>(`/api/matches/${id}/horde/state`, { headers: this.authHeaders() })
+      );
+      if (st.match_code) this.matchCode.set(st.match_code);
+      this.applyState(st as HordeState);
+    } catch { /* ignore */ }
+  }
+
+  copyCode() {
+    if (this.matchCode()) navigator.clipboard.writeText(this.matchCode());
+  }
+
+  async quickDefend(text: string) {
+    this.directive = text;
+    await this.sendDirective();
   }
 
   ngOnDestroy() {
@@ -302,17 +342,18 @@ export class HordeViewComponent implements OnInit, OnDestroy {
     if (!this.directive.trim()) return;
     this.acting.set(true);
     try {
-      await firstValueFrom(
+      const res = await firstValueFrom(
         this.http.post<any>(
-          `/api/matches/${this.matchId()}/prompt`,
+          `/api/matches/${this.matchId()}/horde/defend`,
           { prompt_text: this.directive },
           { headers: this.authHeaders() }
         )
       );
       const t = new Date().toLocaleTimeString('en-US', { hour12: false });
-      this.eventLog.update(l => [`[${t}] Directive queued: "${this.directive.slice(0, 40)}"`, ...l]);
+      this.eventLog.update(l => [`[${t}] Countermeasure fired: "${this.directive.slice(0, 42)}"`, ...l]);
+      this.applyState(res as HordeState);
       this.directive = '';
-    } catch { /* prompt queued for next tick */ } finally {
+    } catch { /* ignore */ } finally {
       this.acting.set(false);
     }
   }

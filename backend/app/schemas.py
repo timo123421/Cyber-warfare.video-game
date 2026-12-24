@@ -86,6 +86,10 @@ class MatchInfo(BaseModel):
 class PlayerPromptRequest(BaseModel):
     prompt_text: str = Field(min_length=1, max_length=500)
 
+class TeamUpgradeRequest(BaseModel):
+    bonus_type: str = Field(pattern="^(offensive|defensive|focus_only)$")
+    focus: Optional[str] = Field(default=None, pattern="^(offensive|defensive)$")
+
 class ScoreboardEntry(BaseModel):
     team: str
     total_score: int
@@ -212,3 +216,38 @@ class HeistJoinRequest(BaseModel):
 
 class HeistActionRequest(BaseModel):
     action: str
+
+
+# ─── MIDNIGHT PROTOCOL & MULTI-MODE SCHEMAS ───────────────────────────────────
+
+class DeckBuyRequest(BaseModel):
+    item_type: str = Field(pattern="^(deck|program)$")
+    key: str
+
+class DeckEquipRequest(BaseModel):
+    equipped_deck: Optional[str] = None
+    equipped_programs: Optional[List[str]] = None
+
+class CallsignUpdateRequest(BaseModel):
+    callsign: str = Field(min_length=2, max_length=20)
+
+class DeckCommandRequest(BaseModel):
+    command: str = Field(min_length=1, max_length=300)
+    target_node_id: Optional[str] = None
+
+class InboxChoiceRequest(BaseModel):
+    choice_key: str
+
+class UniversalJoinRequest(BaseModel):
+    match_code: str = Field(min_length=6, max_length=6)
+    team: Optional[str] = Field(default="red", pattern="^(red|blue|purple)$")
+    role: Optional[str] = Field(default="ghost", pattern="^(scrapper|ghost|overwatch)$")
+
+class CreateModeRoomRequest(BaseModel):
+    scenario_tier: int = Field(default=1, ge=1, le=3)
+    vs_bot: bool = True
+    contract_id: Optional[str] = None
+    role: Optional[str] = None
+
+class ToggleBotsRequest(BaseModel):
+    enabled: bool

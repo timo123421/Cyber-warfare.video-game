@@ -20,8 +20,12 @@ interface ScanIntel {
 }
 
 interface GhostStatus {
+  match_code?: string;
+  vs_bot?: boolean;
   my_ghost_address: string;
   my_hp: number;
+  opponents?: { player_id: number; callsign: string; eliminated: boolean; hp: number }[];
+  winner?: string | null;
   scans: Record<string, { count: number; revealed: boolean }>;
 }
 
@@ -35,7 +39,12 @@ interface GhostStatus {
       <!-- Header -->
       <header class="h-12 bg-zinc-950 border-b border-green-900/40 flex items-center px-4 gap-4 shrink-0">
         <mat-icon class="text-green-500 text-base">radar</mat-icon>
-        <span class="text-green-400 font-bold tracking-widest text-sm">GHOST IN THE MACHINE — RANKED 1v1</span>
+        <span class="text-green-400 font-bold tracking-widest text-sm">GHOST IN THE MACHINE — 1v1 DUEL</span>
+        @if (myStatus()?.match_code) {
+          <button (click)="copyCode()" class="px-2 py-0.5 rounded bg-zinc-900 border border-green-700/60 text-xs text-green-300 font-bold">
+            CODE: {{ myStatus()!.match_code }}
+          </button>
+        }
         <div class="ml-auto flex items-center gap-3">
           <span class="text-xs text-zinc-500">Your address:</span>
           <span class="text-xs font-bold text-green-300 tracking-widest">{{ myStatus()?.my_ghost_address ?? '0x??????' }}</span>
@@ -91,14 +100,19 @@ interface GhostStatus {
         <!-- Right: Target intel + scan control -->
         <div class="flex-1 flex flex-col gap-2">
 
-          <!-- Target selector -->
-          <div class="bg-zinc-900 border border-zinc-800 rounded-xl p-3 flex items-center gap-3">
-            <p class="text-xs text-zinc-500 uppercase tracking-widest">Target Player ID:</p>
-            <input
-              type="number"
-              [(ngModel)]="targetId"
-              class="bg-zinc-800 border border-zinc-700 rounded px-2 py-1 text-xs text-white w-24 focus:outline-none focus:border-green-500">
-            <span class="text-zinc-600 text-xs">Enter opponent's player ID</span>
+          <!-- Target selector (auto-populated from live match opponents!) -->
+          <div class="bg-zinc-900 border border-zinc-800 rounded-xl p-3 flex flex-wrap items-center gap-2">
+            <p class="text-xs text-zinc-500 uppercase tracking-widest">Targets:</p>
+            @for (opp of myStatus()?.opponents ?? []; track opp.player_id) {
+              <button (click)="targetId = opp.player_id"
+                      [class]="targetId === opp.player_id ? 'bg-green-900/60 border-green-400 text-green-200' : 'bg-zinc-800 border-zinc-700 text-zinc-300'"
+                      class="px-3 py-1 rounded-lg border text-xs font-bold transition">
+                {{ opp.callsign }} ({{ opp.eliminated ? 'DOWN' : opp.hp + ' HP' }})
+              </button>
+            }
+            @if ((myStatus()?.opponents ?? []).length === 0) {
+              <span class="text-amber-400 text-xs">Waiting for friend to join with code {{ myStatus()?.match_code }}…</span>
+            }
           </div>
 
           <!-- Reveal pips + intel card -->
@@ -179,7 +193,20 @@ interface GhostStatus {
         </div>
       </div>
 
-      <!-- Eliminated overlay -->
+      <!-- Victory or Eliminated overlay -->
+      @if (myStatus()?.winner === 'me') {
+        <div class="fixed inset-0 bg-black/90 flex items-center justify-center z-50">
+          <div class="bg-zinc-900 border border-emerald-500/60 rounded-2xl p-8 text-center max-w-sm w-full">
+            <mat-icon class="text-emerald-400 text-5xl mb-3">emoji_events</mat-icon>
+            <h2 class="text-emerald-400 text-2xl font-bold mb-2">TARGET ELIMINATED</h2>
+            <p class="text-zinc-300 text-sm mb-6">You traced and neutralized your rival! (+250 Credits · +20 Infamy)</p>
+            <button (click)="router.navigate(['/lobby'])"
+              class="px-6 py-3 bg-emerald-700 hover:bg-emerald-600 text-white font-bold rounded-xl w-full">
+              Return to Lobby
+            </button>
+          </div>
+        </div>
+      }
       @if ((myStatus()?.my_hp ?? 100) <= 0) {
         <div class="fixed inset-0 bg-black/90 flex items-center justify-center z-50">
           <div class="bg-zinc-900 border border-red-700/60 rounded-2xl p-8 text-center max-w-sm w-full">
@@ -254,7 +281,16 @@ export class GhostMachineViewComponent implements OnInit, OnDestroy {
         )
       );
       this.myStatus.set(status);
+      if (!this.targetId && status.opponents && status.opponents.length > 0) {
+        this.targetId = status.opponents[0].player_id;
+      }
     } catch { /* not yet active */ }
+  }
+
+  copyCode() {
+    if (this.myStatus()?.match_code) {
+      navigator.clipboard.writeText(this.myStatus()!.match_code!);
+    }
   }
 
   async doScan() {

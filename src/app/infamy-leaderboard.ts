@@ -6,6 +6,7 @@ import { Router } from '@angular/router';
 import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { MatIconModule } from '@angular/material/icon';
 import { firstValueFrom } from 'rxjs';
+import { CyberNavComponent } from './cyber-nav';
 
 interface LeaderboardEntry {
   rank: number;
@@ -22,9 +23,11 @@ interface LeaderboardEntry {
 @Component({
   selector: 'app-infamy-leaderboard',
   standalone: true,
-  imports: [CommonModule, MatIconModule],
+  imports: [CommonModule, MatIconModule, CyberNavComponent],
   template: `
-    <div class="min-h-screen bg-black font-mono p-4">
+    <div class="min-h-screen cyber-hex-bg font-mono flex flex-col">
+      <app-cyber-nav></app-cyber-nav>
+      <div class="p-4 max-w-6xl w-full mx-auto">
 
       <!-- Header -->
       <div class="flex items-center gap-3 mb-6">
@@ -68,7 +71,7 @@ interface LeaderboardEntry {
             </div>
 
             <!-- Faction -->
-            <span class="col-span-2 text-xs text-zinc-500 truncate">{{ entry.faction ?? '—' }}</span>
+            <span class="col-span-2 text-xs text-zinc-500 truncate">{{ entry.faction || '—' }}</span>
 
             <!-- Title -->
             <span class="col-span-2 text-xs" [class]="titleColor(entry.infamy)">{{ entry.title }}</span>
@@ -102,8 +105,9 @@ interface LeaderboardEntry {
       }
 
       @if (!loading() && entries().length === 0) {
-        <p class="text-center text-zinc-700 py-12">No infamy data yet. Complete campaign missions to earn infamy.</p>
+        <p class="text-center text-zinc-700 py-12">No infamy data yet. Complete Netruns or campaign missions to earn infamy.</p>
       }
+      </div>
     </div>
   `,
 })

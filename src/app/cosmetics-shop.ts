@@ -4,14 +4,17 @@ import {
 import { CommonModule } from '@angular/common';
 import { Router } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
+import { CyberNavComponent } from './cyber-nav';
 import { CosmeticsService, ThemeItem, AudioItem } from './cosmetics.service';
 
 @Component({
   selector: 'app-cosmetics-shop',
   standalone: true,
-  imports: [CommonModule, MatIconModule],
+  imports: [CommonModule, MatIconModule, CyberNavComponent],
   template: `
-    <div class="min-h-screen bg-black font-mono p-4">
+    <div class="min-h-screen cyber-hex-bg font-mono flex flex-col">
+      <app-cyber-nav></app-cyber-nav>
+      <div class="p-5 max-w-6xl w-full mx-auto">
 
       <div class="flex items-center gap-3 mb-6">
         <button (click)="router.navigate(['/lobby'])" class="text-zinc-600 hover:text-zinc-400">
@@ -103,6 +106,7 @@ import { CosmeticsService, ThemeItem, AudioItem } from './cosmetics.service';
           {{ message() }}
         </div>
       }
+      </div>
     </div>
   `,
 })
